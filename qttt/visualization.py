@@ -1,0 +1,960 @@
+"""Reusable board, Plotly graph, Matplotlib circuit, and collapse formatters."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import matplotlib
+import matplotlib.figure
+import networkx as nx
+import numpy as np
+import plotly.graph_objects as go
+from qiskit import QuantumCircuit
+
+from qttt.graph_engine import CycleInfo
+from qttt.models import (
+    NUM_CELLS,
+    CellState,
+    CollapseEvent,
+    GameState,
+    GameStatus,
+    Player,
+    QuantumMove,
+)
+from qttt.quantum_analytics import (
+    ActiveMoveProbabilityBreakdown,
+    BeforeAfterCollapseComparison,
+    QuantumStateDistribution,
+    SamplingExperimentResult,
+)
+
+_SUBSCRIPTS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+
+# 3x3 grid coordinates (x=col, y=2-row so cell 0 is top-left and cell 8 is bottom-right).
+_GRID_POSITIONS: dict[int, tuple[float, float]] = {
+    idx: (float(idx % 3), float(2 - (idx // 3))) for idx in range(NUM_CELLS)
+}
+
+_PLAYER_COLORS: dict[Player, str] = {
+    Player.X: "#2563EB",  # crisp blue
+    Player.O: "#EA580C",  # warm orange
+}
+
+
+@dataclass(frozen=True)
+class CellDisplayInfo:
+    """Presentation-ready summary of a single 3x3 board cell."""
+
+    index: int
+    status: str  # "collapsed" | "spooky" | "empty"
+    primary_label: str
+    subtitle: str
+    move_ids: tuple[int, ...]
+    is_collapsed: bool
+    is_selectable: bool
+    is_selected: bool
+    owner: Player | None
+    in_winning_line: bool
+
+
+@dataclass(frozen=True)
+class CollapseSummary:
+    """Formatted explanation separating quantum measurement from BFS cascade."""
+
+    trigger_move_id: int
+    headline: str
+    cycle_description: str
+    trigger_description: str
+    quantum_measurement_text: str
+    cascade_items: tuple[str, ...]
+    final_collapsed_marks: tuple[str, ...]
+    markdown_summary: str
+
+
+@dataclass(frozen=True)
+class CircuitRenderResult:
+    """Result of rendering a Qiskit circuit to a Matplotlib Figure."""
+
+    figure: matplotlib.figure.Figure
+    used_mpl_drawer: bool
+    warning_message: str | None = None
+
+
+def format_move_subscript(player: Player, move_id: int) -> str:
+    """Format a mark such as X₁ or O₄ using Unicode subscript digits."""
+    return f"{player.value}{str(move_id).translate(_SUBSCRIPTS)}"
+
+
+def build_board_representation(
+    state: GameState,
+    selected_cells: Sequence[int] = (),
+) -> list[CellDisplayInfo]:
+    """Build structured display metadata for all 9 board cells."""
+    if not isinstance(state, GameState):
+        raise ValueError(f"Expected GameState instance, got {type(state).__name__}.")
+    if len(state.cells) != NUM_CELLS:
+        raise ValueError(f"Expected {NUM_CELLS} cells, got {len(state.cells)}.")
+
+    selected_set = set(selected_cells)
+    winning_cells: set[int] = set()
+    winner_player = (
+        Player.X
+        if state.win_result.status is GameStatus.X_WIN
+        else (Player.O if state.win_result.status is GameStatus.O_WIN else None)
+    )
+    if winner_player is not None:
+        for line in state.win_result.winning_lines.get(winner_player, ()):
+            winning_cells.update(line)
+
+    board_info: list[CellDisplayInfo] = []
+    for cell in state.cells:
+        is_selected = cell.index in selected_set
+        if cell.collapsed_mark is not None:
+            mark = cell.collapsed_mark
+            board_info.append(
+                CellDisplayInfo(
+                    index=cell.index,
+                    status="collapsed",
+                    primary_label=format_move_subscript(mark.player, mark.move_id),
+                    subtitle=f"Collapsed (Move #{mark.move_id})",
+                    move_ids=(mark.move_id,),
+                    is_collapsed=True,
+                    is_selectable=False,
+                    is_selected=False,
+                    owner=mark.player,
+                    in_winning_line=cell.index in winning_cells,
+                )
+            )
+        elif cell.spooky_marks:
+            spooky_labels = ", ".join(
+                format_move_subscript(m.player, m.move_id) for m in cell.spooky_marks
+            )
+            partner_hints = ", ".join(
+                f"m{m.move_id}↔{m.partner_cell}" for m in cell.spooky_marks
+            )
+            board_info.append(
+                CellDisplayInfo(
+                    index=cell.index,
+                    status="spooky",
+                    primary_label=spooky_labels,
+                    subtitle=f"Superposition ({partner_hints})",
+                    move_ids=tuple(m.move_id for m in cell.spooky_marks),
+                    is_collapsed=False,
+                    is_selectable=not state.is_game_over,
+                    is_selected=is_selected,
+                    owner=None,
+                    in_winning_line=False,
+                )
+            )
+        else:
+            board_info.append(
+                CellDisplayInfo(
+                    index=cell.index,
+                    status="empty",
+                    primary_label=f"Cell {cell.index}",
+                    subtitle="Available",
+                    move_ids=(),
+                    is_collapsed=False,
+                    is_selectable=not state.is_game_over,
+                    is_selected=is_selected,
+                    owner=None,
+                    in_winning_line=False,
+                )
+            )
+    return board_info
+
+
+def build_move_graph_figure(
+    graph: nx.MultiGraph,
+    moves: Sequence[QuantumMove],
+    cells: Sequence[CellState] | None = None,
+    highlight_cycle: CycleInfo | Sequence[int] | None = None,
+) -> go.Figure:
+    """Create an interactive Plotly move-constraint graph over the 3x3 board.
+
+    Explicitly labeled as a classical game-constraint topology showing which
+    cells share candidate moves (NOT a physical visualization of quantum
+    entanglement).
+    """
+    if not isinstance(graph, nx.MultiGraph):
+        raise ValueError(f"Expected networkx.MultiGraph, got {type(graph).__name__}.")
+    for node in range(NUM_CELLS):
+        if node not in graph:
+            raise ValueError(f"Graph must contain all board cell nodes 0..{NUM_CELLS - 1}; missing {node}.")
+    if cells is not None and len(cells) != NUM_CELLS:
+        raise ValueError(f"Expected {NUM_CELLS} CellState entries, got {len(cells)}.")
+
+    highlighted_move_ids: set[int] = set()
+    highlighted_cells: set[int] = set()
+    if isinstance(highlight_cycle, CycleInfo):
+        highlighted_move_ids = set(highlight_cycle.cycle_move_ids)
+        highlighted_cells = set(highlight_cycle.cycle_cells)
+    elif highlight_cycle is not None:
+        highlighted_move_ids = {int(mid) for mid in highlight_cycle}
+
+    fig = go.Figure()
+
+    # Collect quantum moves grouped by unordered endpoint pair so parallel edges
+    # and collinear grid edges receive non-overlapping quadratic Bezier arcs.
+    quantum_moves = [m for m in moves if not m.is_classical_forced]
+    pair_groups: dict[tuple[int, int], list[QuantumMove]] = {}
+    for move in quantum_moves:
+        pair = (min(move.cell_a, move.cell_b), max(move.cell_a, move.cell_b))
+        pair_groups.setdefault(pair, []).append(move)
+
+    active_edge_keys = {int(k) for _, _, k in graph.edges(keys=True)}
+    legend_shown: set[str] = set()
+
+    for pair, group_moves in pair_groups.items():
+        u, v = pair
+        count = len(group_moves)
+        needs_detour = _crosses_intermediate_grid_node(u, v)
+
+        for idx, move in enumerate(group_moves):
+            is_highlighted = move.move_id in highlighted_move_ids
+            is_active = move.move_id in active_edge_keys and move.collapsed_cell is None
+
+            if is_highlighted:
+                highlighted_cells.update((move.cell_a, move.cell_b))
+
+            if count > 1:
+                offset = 0.24 * (idx - (count - 1) / 2.0)
+                if needs_detour and abs(offset) < 0.12:
+                    offset = 0.24 if idx % 2 == 0 else -0.24
+            else:
+                offset = 0.28 if needs_detour else 0.0
+
+            xs, ys, mid_x, mid_y = _curved_edge_points(u, v, offset=offset)
+
+            if is_highlighted:
+                color = "#DC2626"
+                width = 4.5
+                dash = "solid" if is_active else "dashdot"
+                category = "Highlighted Cycle"
+                status_text = "Cycle (active)" if is_active else f"Collapsed cycle → cell {move.collapsed_cell}"
+            elif is_active:
+                color = _PLAYER_COLORS[move.player]
+                width = 3.0
+                dash = "solid"
+                category = f"Active {move.player.value} Move"
+                status_text = "Active superposition constraint"
+            else:
+                color = "#94A3B8"
+                width = 1.6
+                dash = "dot"
+                category = "Collapsed Move (History)"
+                status_text = f"Collapsed → cell {move.collapsed_cell}"
+
+            show_legend = category not in legend_shown
+            legend_shown.add(category)
+
+            mark_label = format_move_subscript(move.player, move.move_id)
+            hover_text = (
+                f"Move #{move.move_id} ({move.player.value})<br>"
+                f"Cells: {move.cell_a} ↔ {move.cell_b}<br>"
+                f"Status: {status_text}"
+            )
+
+            fig.add_trace(
+                go.Scatter(
+                    x=xs,
+                    y=ys,
+                    mode="lines",
+                    line={"color": color, "width": width, "dash": dash},
+                    name=category,
+                    legendgroup=category,
+                    showlegend=show_legend,
+                    hoverinfo="text",
+                    text=hover_text,
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=[mid_x],
+                    y=[mid_y],
+                    mode="text",
+                    text=[mark_label],
+                    textfont={
+                        "size": 12,
+                        "color": "#991B1B" if is_highlighted else color,
+                    },
+                    hoverinfo="text",
+                    hovertext=hover_text,
+                    showlegend=False,
+                )
+            )
+
+    # Render nodes for cells 0..8 on the 3x3 board layout.
+    cell_lookup = {c.index: c for c in cells} if cells is not None else {}
+    node_x: list[float] = []
+    node_y: list[float] = []
+    node_text: list[str] = []
+    node_hover: list[str] = []
+    node_fill: list[str] = []
+    node_line_colors: list[str] = []
+    node_line_widths: list[float] = []
+
+    for idx in range(NUM_CELLS):
+        px, py = _GRID_POSITIONS[idx]
+        node_x.append(px)
+        node_y.append(py)
+        cell_obj = cell_lookup.get(idx)
+
+        if cell_obj is not None and cell_obj.collapsed_mark is not None:
+            cm = cell_obj.collapsed_mark
+            node_text.append(f"{idx}: {format_move_subscript(cm.player, cm.move_id)}")
+            node_fill.append("#DBEAFE" if cm.player is Player.X else "#FFEDD5")
+            border_color = "#DC2626" if idx in highlighted_cells else _PLAYER_COLORS[cm.player]
+            node_hover.append(f"Cell {idx}: Collapsed to {cm.player.value} (Move #{cm.move_id})")
+        elif cell_obj is not None and cell_obj.spooky_marks:
+            spooky = ", ".join(format_move_subscript(m.player, m.move_id) for m in cell_obj.spooky_marks)
+            node_text.append(f"{idx}: {spooky}")
+            node_fill.append("#ECFEFF")
+            border_color = "#DC2626" if idx in highlighted_cells else "#0891B2"
+            node_hover.append(f"Cell {idx}: Active spooky marks ({spooky})")
+        else:
+            deg = graph.degree(idx)
+            node_text.append(f"Cell {idx}")
+            node_fill.append("#F8FAFC" if deg == 0 else "#ECFEFF")
+            border_color = "#DC2626" if idx in highlighted_cells else ("#0891B2" if deg > 0 else "#64748B")
+            node_hover.append(f"Cell {idx}: {'Active (' + str(deg) + ' edge(s))' if deg else 'Empty'}")
+
+        node_line_colors.append(border_color)
+        node_line_widths.append(3.5 if idx in highlighted_cells else 2.0)
+
+    fig.add_trace(
+        go.Scatter(
+            x=node_x,
+            y=node_y,
+            mode="markers+text",
+            marker={
+                "size": 44,
+                "color": node_fill,
+                "line": {"color": node_line_colors, "width": node_line_widths},
+            },
+            text=node_text,
+            textposition="middle center",
+            textfont={"size": 11, "color": "#0F172A"},
+            hoverinfo="text",
+            hovertext=node_hover,
+            name="Board Cells (0–8)",
+            showlegend=False,
+        )
+    )
+
+    annotations: list[dict[str, object]] = [
+        {
+            "text": "Game-constraint graph (classical move coupling for cycle detection — NOT physical quantum entanglement)",
+            "xref": "paper",
+            "yref": "paper",
+            "x": 0.5,
+            "y": -0.1,
+            "showarrow": False,
+            "font": {"size": 11, "color": "#475569"},
+        }
+    ]
+    if not quantum_moves:
+        annotations.append(
+            {
+                "text": "No quantum moves played yet. Select two cells to create an edge.",
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.5,
+                "y": 1.04,
+                "showarrow": False,
+                "font": {"size": 12, "color": "#64748B"},
+            }
+        )
+
+    fig.update_layout(
+        title={
+            "text": "Move-Constraint Graph (Classical Topology)",
+            "x": 0.5,
+            "xanchor": "center",
+        },
+        xaxis={"visible": False, "range": [-0.55, 2.55], "fixedrange": True},
+        yaxis={"visible": False, "range": [-0.55, 2.55], "scaleanchor": "x", "fixedrange": True},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        margin={"l": 20, "r": 20, "t": 52, "b": 48},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "x": 0.0},
+        annotations=annotations,
+        height=430,
+    )
+    return fig
+
+
+def build_circuit_figure(
+    circuit: QuantumCircuit | None,
+    title: str | None = None,
+    fold: int = 30,
+) -> CircuitRenderResult:
+    """Render a Qiskit QuantumCircuit via `draw(output="mpl")` with safe text fallback.
+
+    Returns a `CircuitRenderResult` containing a Matplotlib `Figure`. Handles
+    `None` or empty circuits gracefully, and falls back to rendering the Qiskit
+    ASCII circuit diagram inside a Matplotlib Figure if optional `pylatexenc` is
+    not installed. Raises `ValueError` for invalid non-circuit objects.
+    """
+    if circuit is None:
+        return CircuitRenderResult(
+            figure=_make_message_figure(
+                title or "Quantum Circuit",
+                "No quantum circuit is currently available.",
+            ),
+            used_mpl_drawer=False,
+        )
+
+    if not isinstance(circuit, QuantumCircuit):
+        raise ValueError(f"Expected QuantumCircuit or None, got {type(circuit).__name__}.")
+
+    if circuit.num_qubits == 0:
+        return CircuitRenderResult(
+            figure=_make_message_figure(
+                title or "Quantum Circuit",
+                "Quantum circuit contains 0 qubits.",
+            ),
+            used_mpl_drawer=False,
+        )
+
+    try:
+        fig = circuit.draw(output="mpl", fold=fold, style="iqp")
+        if not isinstance(fig, matplotlib.figure.Figure):
+            raise TypeError(f"Expected Matplotlib Figure from circuit.draw, got {type(fig).__name__}.")
+        if title:
+            fig.suptitle(title, fontsize=11, fontweight="bold")
+        return CircuitRenderResult(figure=fig, used_mpl_drawer=True)
+    except Exception as exc:
+        # Graceful fallback (e.g., MissingOptionalLibraryError when pylatexenc is absent)
+        text_diagram = str(circuit.draw(output="text", fold=fold if fold > 0 else -1))
+        fig = _make_text_circuit_figure(title or "Quantum Circuit (Text Fallback)", text_diagram)
+        return CircuitRenderResult(
+            figure=fig,
+            used_mpl_drawer=False,
+            warning_message=(
+                f"Matplotlib circuit drawer unavailable ({exc}); displaying text circuit fallback."
+            ),
+        )
+
+
+def build_circuit_register_summary(circuit: QuantumCircuit | None) -> str:
+    """Summarize board vs. move ancilla registers in a QuantumCircuit."""
+    if circuit is None:
+        return "Circuit not initialized (0 qubits)."
+    if not isinstance(circuit, QuantumCircuit):
+        raise ValueError(f"Expected QuantumCircuit or None, got {type(circuit).__name__}.")
+    if circuit.num_qubits == 0:
+        return "Circuit not initialized (0 qubits)."
+    reg_parts = [f"`{reg.name}[0..{len(reg) - 1}]` ({len(reg)} qubits)" for reg in circuit.qregs if len(reg) > 0]
+    creg_parts = [f"`{reg.name}[0..{len(reg) - 1}]` ({len(reg)} cbits)" for reg in circuit.cregs if len(reg) > 0]
+    summary = f"Total Qubits: {circuit.num_qubits} • Registers: " + ", ".join(reg_parts)
+    if creg_parts:
+        summary += " • Classical: " + ", ".join(creg_parts)
+    return summary
+
+
+def build_circuit_text(circuit: QuantumCircuit | None) -> str:
+    """Return an ASCII representation of a QuantumCircuit or an informative placeholder."""
+    if circuit is None:
+        return "No quantum circuit available."
+    if not isinstance(circuit, QuantumCircuit):
+        raise ValueError(f"Expected QuantumCircuit or None, got {type(circuit).__name__}.")
+    if circuit.num_qubits == 0:
+        return "Quantum circuit has 0 qubits."
+    return str(circuit.draw(output="text"))
+
+
+def format_collapse_event(
+    event: CollapseEvent,
+    moves: Sequence[QuantumMove] = (),
+) -> CollapseSummary:
+    """Format a CollapseEvent, explicitly separating quantum measurement from BFS cascade."""
+    if not isinstance(event, CollapseEvent):
+        raise ValueError(f"Expected CollapseEvent instance, got {type(event).__name__}.")
+
+    move_lookup = {m.move_id: m for m in moves}
+    qm = event.quantum_measurement
+    cr = event.cascade_resolution
+
+    trigger_move = move_lookup.get(event.trigger_move_id)
+    if trigger_move is not None:
+        trigger_desc = (
+            f"Move #{trigger_move.move_id} (Player {trigger_move.player.value}: "
+            f"Cell {trigger_move.cell_a} ↔ Cell {trigger_move.cell_b}, "
+            f"Ancilla move[{qm.ancilla_index}])"
+        )
+    else:
+        trigger_desc = f"Move #{event.trigger_move_id} (Ancilla move[{qm.ancilla_index}])"
+
+    cycle_cells_str = " — ".join(str(c) for c in cr.cycle_cells)
+    cycle_moves_str = ", ".join(f"#{mid}" for mid in cr.cycle_move_ids)
+    cycle_desc = f"Cells [{cycle_cells_str}] via moves ({cycle_moves_str})"
+    headline = f"Cycle detected on {cycle_desc}; triggered by Move #{event.trigger_move_id}"
+
+    quantum_text = (
+        f"Actual Quantum Measurement (Qiskit StatevectorSampler, shots={qm.shots}): "
+        f"Ancilla move[{qm.ancilla_index}] collapsed to |{qm.sampled_bit}⟩ → "
+        f"Move #{qm.trigger_move_id} assigned to Cell {qm.collapsed_cell}."
+    )
+
+    cascade_lines: list[str] = []
+    for move_id in sorted(cr.cascade_assignments):
+        cell_idx = cr.cascade_assignments[move_id]
+        move = move_lookup.get(move_id)
+        if move is not None:
+            cascade_lines.append(
+                f"Move #{move_id} ({move.player.value}, {move.cell_a}↔{move.cell_b}) "
+                f"→ classically forced to Cell {cell_idx}"
+            )
+        else:
+            cascade_lines.append(f"Move #{move_id} → classically forced to Cell {cell_idx}")
+
+    if not cascade_lines:
+        cascade_lines.append("No additional cascade moves required.")
+
+    final_marks: list[str] = []
+    for move_id, cell_idx in sorted(event.assignments.items(), key=lambda item: item[1]):
+        move = move_lookup.get(move_id)
+        if move is not None:
+            label = format_move_subscript(move.player, move_id)
+            final_marks.append(f"Cell {cell_idx}: {label}")
+        else:
+            final_marks.append(f"Cell {cell_idx}: Move #{move_id}")
+
+    cascade_block = "\n".join(f"  - {line}" for line in cascade_lines)
+    marks_block = ", ".join(final_marks)
+    markdown = (
+        f"**{headline}**\n"
+        f"- **Triggering Move:** {trigger_desc}\n"
+        f"- **Quantum Measurement (Probabilistic):** {quantum_text}\n"
+        f"- **Deterministic Classical BFS Cascade:**\n{cascade_block}\n"
+        f"- **Final Collapsed Marks:** {marks_block}"
+    )
+
+    return CollapseSummary(
+        trigger_move_id=event.trigger_move_id,
+        headline=headline,
+        cycle_description=cycle_desc,
+        trigger_description=trigger_desc,
+        quantum_measurement_text=quantum_text,
+        cascade_items=tuple(cascade_lines),
+        final_collapsed_marks=tuple(final_marks),
+        markdown_summary=markdown,
+    )
+
+
+def format_collapse_history(
+    collapse_history: Sequence[CollapseEvent],
+    moves: Sequence[QuantumMove] = (),
+) -> list[CollapseSummary]:
+    """Format all collapse events in chronological order."""
+    return [format_collapse_event(event, moves=moves) for event in collapse_history]
+
+
+def _crosses_intermediate_grid_node(u: int, v: int) -> bool:
+    """Return True when a straight segment between grid cells u and v passes through another cell."""
+    x1, y1 = _GRID_POSITIONS[u]
+    x2, y2 = _GRID_POSITIONS[v]
+    dx = abs(int(round(x2 - x1)))
+    dy = abs(int(round(y2 - y1)))
+    return (dx == 2 and dy == 0) or (dx == 0 and dy == 2) or (dx == 2 and dy == 2)
+
+
+def _curved_edge_points(
+    u: int,
+    v: int,
+    offset: float,
+    steps: int = 21,
+) -> tuple[list[float], list[float], float, float]:
+    """Generate quadratic Bezier curve points and midpoint between cell nodes u and v."""
+    x1, y1 = _GRID_POSITIONS[u]
+    x2, y2 = _GRID_POSITIONS[v]
+    mx = 0.5 * (x1 + x2)
+    my = 0.5 * (y1 + y2)
+
+    dx = x2 - x1
+    dy = y2 - y1
+    length = float(np.hypot(dx, dy)) or 1.0
+    nx_vec = -dy / length
+    ny_vec = dx / length
+
+    cx = mx + offset * nx_vec
+    cy = my + offset * ny_vec
+
+    ts = np.linspace(0.0, 1.0, steps)
+    xs = [float((1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t**2 * x2) for t in ts]
+    ys = [float((1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t**2 * y2) for t in ts]
+
+    # Exact Bezier midpoint at t=0.5
+    mid_x = 0.25 * x1 + 0.5 * cx + 0.25 * x2
+    mid_y = 0.25 * y1 + 0.5 * cy + 0.25 * y2
+    return xs, ys, float(mid_x), float(mid_y)
+
+
+def _make_message_figure(title: str, message: str) -> matplotlib.figure.Figure:
+    """Create a clean Matplotlib Figure displaying a centered informational message."""
+    fig = matplotlib.figure.Figure(figsize=(7.5, 2.6), dpi=110)
+    ax = fig.add_subplot(111)
+    ax.axis("off")
+    ax.set_title(title, fontsize=11, fontweight="bold")
+    ax.text(0.5, 0.5, message, ha="center", va="center", fontsize=10, color="#475569")
+    fig.tight_layout()
+    return fig
+
+
+def _make_text_circuit_figure(title: str, text_diagram: str) -> matplotlib.figure.Figure:
+    """Render Qiskit's ASCII text diagram inside a Matplotlib Figure when MPL drawer is unavailable."""
+    lines = text_diagram.splitlines() or ["(empty circuit)"]
+    max_cols = max(len(line) for line in lines)
+    width = max(7.5, min(16.0, max_cols * 0.11 + 1.0))
+    height = max(2.8, min(12.0, len(lines) * 0.28 + 1.0))
+
+    fig = matplotlib.figure.Figure(figsize=(width, height), dpi=110)
+    ax = fig.add_subplot(111)
+    ax.axis("off")
+    ax.set_title(title, fontsize=11, fontweight="bold")
+    ax.text(
+        0.02,
+        0.95,
+        text_diagram,
+        ha="left",
+        va="top",
+        family="monospace",
+        fontsize=8.5,
+        color="#0F172A",
+        transform=ax.transAxes,
+    )
+    fig.tight_layout()
+    return fig
+
+
+def build_state_probability_chart(
+    distribution: QuantumStateDistribution | None,
+    max_bars: int = 12,
+) -> go.Figure:
+    """Plot the most probable basis states derived from squared Statevector magnitudes."""
+    if max_bars < 1:
+        raise ValueError(f"max_bars must be >= 1, got {max_bars}.")
+
+    fig = go.Figure()
+    if distribution is None:
+        fig.update_layout(
+            title="Quantum State Probabilities",
+            annotations=[
+                {
+                    "text": "Quantum circuit not initialized.",
+                    "xref": "paper",
+                    "yref": "paper",
+                    "x": 0.5,
+                    "y": 0.5,
+                    "showarrow": False,
+                }
+            ],
+            xaxis={"visible": False},
+            yaxis={"visible": False},
+            height=340,
+        )
+        return fig
+
+    if not isinstance(distribution, QuantumStateDistribution):
+        raise ValueError(f"Expected QuantumStateDistribution or None, got {type(distribution).__name__}.")
+
+    entries = distribution.all_basis_states[:max_bars]
+    labels: list[str] = []
+    probs: list[float] = []
+    hover_texts: list[str] = []
+
+    for entry in entries:
+        cells_str = (
+            ",".join(str(c) for c in entry.occupied_cells) if entry.occupied_cells else "∅"
+        )
+        anc_str = (
+            " ".join(f"m{a}={b}" for a, b in entry.ancilla_bits) if entry.ancilla_bits else "none"
+        )
+        labels.append(f"Cells {{{cells_str}}} | Anc [{anc_str}]")
+        probs.append(entry.probability)
+        hover_texts.append(
+            f"Basis |{entry.full_bitstring}⟩<br>"
+            f"Board |1⟩ cells: {{{cells_str}}}<br>"
+            f"Move ancillas: {anc_str}<br>"
+            f"Amplitude: {entry.amplitude_real:+.4f}{entry.amplitude_imag:+.4f}i<br>"
+            f"Probability |α|²: {entry.probability:.6f}"
+        )
+
+    fig.add_trace(
+        go.Bar(
+            x=labels,
+            y=probs,
+            text=[f"{p:.3f}" for p in probs],
+            textposition="outside",
+            marker_color="#2563EB",
+            hoverinfo="text",
+            hovertext=hover_texts,
+            name="Basis State Probability",
+        )
+    )
+
+    fig.update_layout(
+        title=(
+            f"Statevector Basis Probabilities (Top {len(entries)} of {distribution.nonzero_basis_count} non-zero) "
+            f"• ∑|αᵢ|² = {distribution.normalization_sum:.6f}"
+        ),
+        xaxis_title="Board |1⟩ Cells | Move Ancilla Bits",
+        yaxis_title="Probability |α|²",
+        yaxis={"range": [0, max(1.08, max(probs, default=1.0) * 1.18)]},
+        margin={"l": 45, "r": 20, "t": 55, "b": 85},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        height=370,
+    )
+    return fig
+
+
+def build_cell_occupancy_chart(distribution: QuantumStateDistribution | None) -> go.Figure:
+    """Plot marginal occupancy probability P(cell[i] = |1⟩) across cells 0..8."""
+    fig = go.Figure()
+    if distribution is None:
+        fig.update_layout(
+            title="Board Qubit Occupancy Probabilities",
+            annotations=[
+                {
+                    "text": "Quantum circuit not initialized.",
+                    "xref": "paper",
+                    "yref": "paper",
+                    "x": 0.5,
+                    "y": 0.5,
+                    "showarrow": False,
+                }
+            ],
+            xaxis={"visible": False},
+            yaxis={"visible": False},
+            height=300,
+        )
+        return fig
+
+    if not isinstance(distribution, QuantumStateDistribution):
+        raise ValueError(f"Expected QuantumStateDistribution or None, got {type(distribution).__name__}.")
+
+    cells = [f"cell[{i}]" for i in range(NUM_CELLS)]
+    probs = [distribution.cell_occupancy_probs[i] for i in range(NUM_CELLS)]
+
+    fig.add_trace(
+        go.Bar(
+            x=cells,
+            y=probs,
+            text=[f"{p:.2f}" for p in probs],
+            textposition="outside",
+            marker_color="#0891B2",
+            name="P(cell = |1⟩)",
+        )
+    )
+    fig.update_layout(
+        title="Board Qubit Marginal Probabilities P(cell[i] = |1⟩)",
+        xaxis_title="Board Register Qubit",
+        yaxis_title="Marginal Probability",
+        yaxis={"range": [0, 1.15]},
+        margin={"l": 45, "r": 20, "t": 50, "b": 45},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        height=310,
+    )
+    return fig
+
+
+def build_move_assignment_chart(breakdown: ActiveMoveProbabilityBreakdown) -> go.Figure:
+    """Plot statevector-derived ancilla marginals and board-pair probabilities for an active move."""
+    if not isinstance(breakdown, ActiveMoveProbabilityBreakdown):
+        raise ValueError(
+            f"Expected ActiveMoveProbabilityBreakdown, got {type(breakdown).__name__}."
+        )
+
+    labels = [
+        f"anc=0 (Cell {breakdown.cell_a})",
+        f"anc=1 (Cell {breakdown.cell_b})",
+        f"Board ({breakdown.cell_a},{breakdown.cell_b})=10",
+        f"Board ({breakdown.cell_a},{breakdown.cell_b})=01",
+        f"Board ({breakdown.cell_a},{breakdown.cell_b})=00",
+        f"Board ({breakdown.cell_a},{breakdown.cell_b})=11",
+    ]
+    values = [
+        breakdown.ancilla_prob_0,
+        breakdown.ancilla_prob_1,
+        breakdown.board_pair_probs["10"],
+        breakdown.board_pair_probs["01"],
+        breakdown.board_pair_probs["00"],
+        breakdown.board_pair_probs["11"],
+    ]
+    colors = ["#2563EB", "#2563EB", "#0891B2", "#0891B2", "#EA580C", "#EA580C"]
+
+    note = (
+        "Overlapping moves introduce mod-2 board parity correlations (00 / 11 non-zero)."
+        if breakdown.has_board_parity_correlation
+        else "No overlapping parity collisions on these two board qubits."
+    )
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                x=labels,
+                y=values,
+                text=[f"{v:.3f}" for v in values],
+                textposition="outside",
+                marker_color=colors,
+            )
+        ]
+    )
+    fig.update_layout(
+        title=f"Move #{breakdown.move_id} (anc[{breakdown.ancilla_index}]): Derived Marginals",
+        yaxis_title="Probability",
+        yaxis={"range": [0, 1.15]},
+        annotations=[
+            {
+                "text": note,
+                "xref": "paper",
+                "yref": "paper",
+                "x": 0.5,
+                "y": -0.24,
+                "showarrow": False,
+                "font": {"size": 11, "color": "#475569"},
+            }
+        ],
+        margin={"l": 45, "r": 20, "t": 50, "b": 80},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        height=340,
+    )
+    return fig
+
+
+def build_before_after_trigger_chart(comparison: BeforeAfterCollapseComparison) -> go.Figure:
+    """Plot trigger ancilla marginal distribution before measurement vs. 1-shot sampled bit."""
+    if not isinstance(comparison, BeforeAfterCollapseComparison):
+        raise ValueError(
+            f"Expected BeforeAfterCollapseComparison, got {type(comparison).__name__}."
+        )
+
+    outcomes = [
+        f"|0⟩ → Cell {comparison.cell_a}",
+        f"|1⟩ → Cell {comparison.cell_b}",
+    ]
+    pre_probs = [comparison.pre_trigger_prob_0, comparison.pre_trigger_prob_1]
+    shot_indicator = [1.0 if comparison.sampled_bit == 0 else 0.0, 1.0 if comparison.sampled_bit == 1 else 0.0]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                name="Before Measurement (Statevector Marginal)",
+                x=outcomes,
+                y=pre_probs,
+                text=[f"{p:.3f}" for p in pre_probs],
+                textposition="outside",
+                marker_color="#2563EB",
+            ),
+            go.Bar(
+                name="After 1-Shot Sample (shots=1)",
+                x=outcomes,
+                y=shot_indicator,
+                text=[f"{s:.0f}" for s in shot_indicator],
+                textposition="outside",
+                marker_color="#16A34A",
+            ),
+        ]
+    )
+    fig.update_layout(
+        barmode="group",
+        title=(
+            f"Trigger Move #{comparison.trigger_move_id} (move[{comparison.ancilla_index}]): "
+            "Before vs. 1-Shot Measurement"
+        ),
+        yaxis_title="Probability / Shot Outcome",
+        yaxis={"range": [0, 1.18]},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        margin={"l": 45, "r": 20, "t": 72, "b": 45},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        height=320,
+    )
+    return fig
+
+
+def build_experiment_counts_chart(result: SamplingExperimentResult) -> go.Figure:
+    """Plot measured outcome counts from a multi-shot StatevectorSampler experiment."""
+    if not isinstance(result, SamplingExperimentResult):
+        raise ValueError(f"Expected SamplingExperimentResult, got {type(result).__name__}.")
+
+    labels = [f"|0⟩ → Cell {result.cell_a}", f"|1⟩ → Cell {result.cell_b}"]
+    counts = [result.counts["0"], result.counts["1"]]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                x=labels,
+                y=counts,
+                text=[str(c) for c in counts],
+                textposition="outside",
+                marker_color=["#2563EB", "#EA580C"],
+            )
+        ]
+    )
+    fig.update_layout(
+        title=f"Measured Outcome Counts (Move #{result.move_id}, {result.shots} shots)",
+        yaxis_title="Shot Count",
+        yaxis={"range": [0, max(counts, default=1) * 1.18]},
+        margin={"l": 45, "r": 20, "t": 50, "b": 45},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        height=320,
+    )
+    return fig
+
+
+def build_experiment_comparison_chart(result: SamplingExperimentResult) -> go.Figure:
+    """Plot theoretical marginal probabilities vs. empirical sampling probabilities."""
+    if not isinstance(result, SamplingExperimentResult):
+        raise ValueError(f"Expected SamplingExperimentResult, got {type(result).__name__}.")
+
+    labels = [f"|0⟩ → Cell {result.cell_a}", f"|1⟩ → Cell {result.cell_b}"]
+    theo = [result.theoretical_probs["0"], result.theoretical_probs["1"]]
+    emp = [result.empirical_probs["0"], result.empirical_probs["1"]]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                name="Theoretical Marginal (Statevector)",
+                x=labels,
+                y=theo,
+                text=[f"{v:.4f}" for v in theo],
+                textposition="outside",
+                marker_color="#2563EB",
+            ),
+            go.Bar(
+                name=f"Empirical ({result.shots} shots)",
+                x=labels,
+                y=emp,
+                text=[f"{v:.4f}" for v in emp],
+                textposition="outside",
+                marker_color="#0891B2",
+                error_y={
+                    "type": "constant",
+                    "value": result.standard_error,
+                    "visible": True,
+                },
+            ),
+        ]
+    )
+    fig.update_layout(
+        barmode="group",
+        title=(
+            f"Theoretical vs. Empirical Probabilities "
+            f"(Max |Δp| = {result.max_absolute_error:.4f}, 1σ = {result.standard_error:.4f})"
+        ),
+        yaxis_title="Probability",
+        yaxis={"range": [0, 1.18]},
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        margin={"l": 45, "r": 20, "t": 72, "b": 45},
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        height=330,
+    )
+    return fig
