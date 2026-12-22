@@ -161,7 +161,7 @@ This is an educational quantum game simulator combining Qiskit quantum-state sim
 
 ## Author
 
-**Jeevan Sai**
+**JEEVAN SAI A**
 
 Computer Science and Engineering Student
 
