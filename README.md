@@ -4,6 +4,8 @@ An interactive educational implementation of Quantum Tic-Tac-Toe using **Qiskit 
 
 This project explores quantum superposition, multi-qubit coupling (`H`, `X`, and `CX` gates), quantum measurement, probabilistic outcomes, and graph-based cycle detection through a playable 3×3 Tic-Tac-Toe game.
 
+🚀 Live Demo: https://quantum-tic-tac-toe-ju7cp6a2cg5k7vn2kxjkmg.streamlit.app/
+
 ## Features
 
 - Interactive 3×3 Quantum Tic-Tac-Toe board rendered as a connected tile grid.
