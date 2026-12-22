@@ -6,8 +6,8 @@ from itertools import combinations
 
 import pytest
 
-from qttt.game_engine import GameEngine
-from qttt.models import (
+from quantum_tic_tac_toe.game_engine import GameEngine
+from quantum_tic_tac_toe.models import (
     MAX_MOVES,
     NUM_CELLS,
     WIN_LINES,

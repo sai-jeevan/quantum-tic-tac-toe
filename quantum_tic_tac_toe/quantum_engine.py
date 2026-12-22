@@ -9,7 +9,7 @@ from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
 from qiskit.primitives import BaseSamplerV2, StatevectorSampler
 from qiskit.quantum_info import Statevector
 
-from qttt.models import (
+from quantum_tic_tac_toe.models import (
     MAX_MOVES,
     NUM_CELLS,
     CellState,

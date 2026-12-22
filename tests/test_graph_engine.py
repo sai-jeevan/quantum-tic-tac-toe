@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from qttt.graph_engine import EntanglementGraphEngine
-from qttt.models import InvalidMoveError, Player, QuantumMove
+from quantum_tic_tac_toe.graph_engine import EntanglementGraphEngine
+from quantum_tic_tac_toe.models import InvalidMoveError, Player, QuantumMove
 
 
 def _qmove(move_id: int, player: Player, a: int, b: int) -> QuantumMove:

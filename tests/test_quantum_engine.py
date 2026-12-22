@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from qttt.game_engine import GameEngine
-from qttt.models import (
+from quantum_tic_tac_toe.game_engine import GameEngine
+from quantum_tic_tac_toe.models import (
     MAX_MOVES,
     NUM_CELLS,
     CellState,
@@ -15,7 +15,7 @@ from qttt.models import (
     QuantumBackendError,
     QuantumMove,
 )
-from qttt.quantum_engine import QuantumCircuitEngine, verify_qiskit_compatibility
+from quantum_tic_tac_toe.quantum_engine import QuantumCircuitEngine, verify_qiskit_compatibility
 
 
 def _empty_cells() -> list[CellState]:

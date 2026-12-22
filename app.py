@@ -1,8 +1,11 @@
-"""Interactive Streamlit application for Project 16: Quantum Tic-Tac-Toe."""
+"""Cozy Board-Game Streamlit application for Project 16: Quantum Tic-Tac-Toe."""
 
 from __future__ import annotations
 
 import html
+import inspect
+import sys
+from pathlib import Path
 
 import matplotlib
 
@@ -10,9 +13,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import streamlit as st
 
-from qttt.game_engine import GameEngine
-from qttt.models import GameStatus, Player, QTTTError, QuantumMove
-from qttt.quantum_analytics import (
+_PROJECT_ROOT = Path(__file__).resolve().parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from quantum_tic_tac_toe.game_engine import GameEngine
+from quantum_tic_tac_toe.models import GameStatus, Player, QTTTError, QuantumMove
+from quantum_tic_tac_toe.quantum_analytics import (
     VALID_EXPERIMENT_SHOTS,
     BeforeAfterCollapseComparison,
     QuantumStateDistribution,
@@ -22,7 +29,7 @@ from qttt.quantum_analytics import (
     extract_state_distribution,
     run_sampling_experiment,
 )
-from qttt.visualization import (
+from quantum_tic_tac_toe.visualization import (
     CellDisplayInfo,
     build_before_after_trigger_chart,
     build_board_representation,
@@ -41,103 +48,650 @@ from qttt.visualization import (
 
 st.set_page_config(
     page_title="Quantum Tic-Tac-Toe",
-    page_icon="⚛️",
+    page_icon="♟️",
     layout="wide",
 )
 
+_NAV_ITEMS: tuple[tuple[str, str], ...] = (
+    ("circuit", "🔌 Quantum Circuit"),
+    ("probabilities", "📊 Quantum State Probabilities"),
+    ("collapse", "💥 Measurement & Collapse Log"),
+    ("experiment", "🧪 Experiment Dashboard"),
+    ("graph", "🕸️ Move Graph"),
+    ("separation", "⚖️ Quantum vs Classical"),
+    ("history", "📜 Game History"),
+    ("guide", "🎓 Quantum Guide"),
+)
+_VALID_VIEWS: frozenset[str] = frozenset(view_key for view_key, _ in _NAV_ITEMS)
+
 _CUSTOM_CSS = """
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap');
+
+/* Cozy Warm Cream Board-Game Theme */
+.stApp {
+    background-color: #F5EBDD !important;
+    color: #493C30 !important;
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+div[data-testid="stMainBlockContainer"] {
+    padding-top: 1.25rem !important;
+    padding-bottom: 2rem !important;
+    max-width: 1240px !important;
+    margin: 0 auto !important;
+}
+
+h1, h2, h3, .qttt-display-font {
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif !important;
+    color: #493C30 !important;
+    letter-spacing: -0.01em;
+}
+
+.stMarkdown p, .stMarkdown li, label {
+    color: #493C30;
+}
+
+code, pre {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace !important;
+}
+
+/* Warm Sidebar */
+section[data-testid="stSidebar"] {
+    background-color: #EFE2CF !important;
+    border-right: 1px solid #D6C1A2 !important;
+}
+
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] h2,
+section[data-testid="stSidebar"] h3 {
+    color: #493C30 !important;
+}
+
+/* Welcome Screen Card & Decorative 3x3 Preview */
+.qttt-welcome-card {
+    background-color: #FFF9EF;
+    border: 2px solid #D6C1A2;
+    border-radius: 22px;
+    padding: 28px 30px;
+    margin: 0.75rem 0 1.25rem 0;
+    box-shadow: 0 12px 28px rgba(73, 60, 48, 0.08);
+    text-align: center;
+}
+
+.qttt-welcome-tag {
+    display: inline-block;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #315B43;
+    background-color: #E4EFE7;
+    border: 1px solid #B8D2BF;
+    border-radius: 999px;
+    padding: 5px 14px;
+    margin-bottom: 12px;
+}
+
+.qttt-welcome-subtitle {
+    color: #8B7863;
+    font-size: 1.02rem;
+    line-height: 1.55;
+    max-width: 560px;
+    margin: 8px auto 18px auto;
+}
+
+.qttt-welcome-meta {
+    display: inline-block;
+    font-size: 0.90rem;
+    font-weight: 600;
+    color: #493C30;
+    background-color: #F5EBDD;
+    border: 1px solid #D6C1A2;
+    border-radius: 12px;
+    padding: 8px 18px;
+    margin-bottom: 22px;
+}
+
+.qttt-preview-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    width: min(100%, 306px);
+    margin: 0 auto 8px auto;
+    border: 2px solid #D6C1A2;
+    border-radius: 14px;
+    overflow: hidden;
+    background-color: #D6C1A2;
+    box-shadow: 0 8px 20px rgba(73, 60, 48, 0.08);
+}
+
+.qttt-preview-cell {
+    aspect-ratio: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background-color: #FFF9EF;
+    border: 1px solid #D6C1A2;
+    padding: 6px;
+}
+
+.qttt-preview-cell.x-cell {
+    background-color: #EAF2EC;
+}
+
+.qttt-preview-cell.o-cell {
+    background-color: #F8EBE5;
+}
+
+.qttt-preview-cell.q-cell {
+    background-color: #EDE8F6;
+}
+
+.qttt-preview-num {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #8B7863;
+    margin-bottom: 2px;
+}
+
+.qttt-preview-mark {
+    font-size: 1.45rem;
+    font-weight: 800;
+    line-height: 1.1;
+}
+
+.qttt-preview-mark.x { color: #315B43; }
+.qttt-preview-mark.o { color: #B9684F; }
+.qttt-preview-mark.q { color: #5E4B8B; font-size: 0.92rem; }
+
+/* Cozy Warm Header & Metric Cards */
+.qttt-header-banner {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 16px;
+    padding: 12px 18px;
+    margin-bottom: 0.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 4px 14px rgba(73, 60, 48, 0.05);
+}
+
+.qttt-header-title {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 1.55rem;
+    font-weight: 700;
+    color: #493C30;
+    margin: 0;
+}
+
+.qttt-header-sub {
+    font-size: 0.86rem;
+    color: #8B7863;
+    margin-top: 2px;
+}
+
+.qttt-turn-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    border: 1.5px solid #D6C1A2;
+    background-color: #F5EBDD;
+    color: #493C30;
+}
+
+.qttt-turn-badge.turn-x {
+    background-color: #EAF2EC;
+    border-color: #315B43;
+    color: #315B43;
+}
+
+.qttt-turn-badge.turn-o {
+    background-color: #F8EBE5;
+    border-color: #B9684F;
+    color: #B9684F;
+}
+
+div[data-testid="stMetric"] {
+    background-color: #FFF9EF !important;
+    border: 1.5px solid #D6C1A2 !important;
+    border-radius: 14px !important;
+    padding: 10px 14px !important;
+    box-shadow: 0 4px 12px rgba(73, 60, 48, 0.05);
+}
+
+div[data-testid="stMetricLabel"] p {
+    color: #8B7863 !important;
+    font-size: 0.72rem !important;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 700 !important;
+}
+
+div[data-testid="stMetricValue"] {
+    color: #493C30 !important;
+    font-weight: 700 !important;
+}
+
+/* Warm Player Summary Cards Below Board */
+.qttt-player-card {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 14px;
+    padding: 10px 14px;
+    margin-top: 0.35rem;
+    box-shadow: 0 4px 12px rgba(73, 60, 48, 0.05);
+}
+
+.qttt-player-card.x-active {
+    border-color: #315B43;
+    background-color: #F4F9F5;
+}
+
+.qttt-player-card.o-active {
+    border-color: #B9684F;
+    background-color: #FCF5F1;
+}
+
+.qttt-player-title {
+    font-weight: 700;
+    font-size: 0.92rem;
+    margin-bottom: 4px;
+}
+
+.qttt-player-title.x { color: #315B43; }
+.qttt-player-title.o { color: #B9684F; }
+
+.qttt-player-meta {
+    font-size: 0.80rem;
+    color: #8B7863;
+    line-height: 1.4;
+}
+
+/* Right Column Move Controls & Staging Card */
+.qttt-card-box {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 16px;
+    padding: 14px 16px;
+    margin-bottom: 0.65rem;
+    box-shadow: 0 6px 16px rgba(73, 60, 48, 0.06);
+}
+
+.qttt-slots-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.qttt-slot-chip {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1.5px dashed #D6C1A2;
+    background-color: #F5EBDD;
+    color: #8B7863;
+}
+
+.qttt-slot-chip.slot1-filled {
+    border-style: solid;
+    border-color: #315B43;
+    background-color: #E4F2E8;
+    color: #244231;
+}
+
+.qttt-slot-chip.slot2-filled {
+    border-style: solid;
+    border-color: #5E4B8B;
+    background-color: #EDE8F6;
+    color: #46376B;
+}
+
+.qttt-instruction-line {
+    font-size: 0.86rem;
+    color: #8B7863;
+    margin: 0;
+}
+
+.qttt-section-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #8B7863;
+    margin: 0.75rem 0 0.4rem 0;
+}
+
+/* Action & Control Buttons */
 div.stButton > button {
     width: 100%;
-    border-radius: 8px;
-}
-
-/* Connected 3x3 Tic-Tac-Toe board scoped strictly to the container holding .qttt-board-flag */
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) {
-    max-width: 450px;
-    width: 100%;
-    margin: 0.5rem auto 1rem auto;
-    border: 3px solid #1E293B;
     border-radius: 12px;
-    overflow: hidden;
-    gap: 0 !important;
-    background-color: #1E293B;
-    box-shadow: 0 10px 25px rgba(15, 23, 42, 0.10);
+    font-weight: 600;
+    transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
 }
 
-/* Hide the marker element row inside the board container so it adds zero height */
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) > div:has(.qttt-board-flag) {
-    display: none !important;
+.st-key-enter_game_btn button,
+.st-key-submit_quantum_btn button,
+.st-key-forced_classical_btn button,
+.st-key-run_exp_btn button {
+    background-color: #315B43 !important;
+    color: #FFF9EF !important;
+    border: 1.5px solid #264835 !important;
+    box-shadow: 0 4px 12px rgba(49, 91, 67, 0.18) !important;
 }
 
-/* Keep the 3 columns strictly 3-across with zero gap so tiles touch seamlessly */
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stHorizontalBlock"] {
-    gap: 0 !important;
-    flex-wrap: nowrap !important;
+.st-key-enter_game_btn button p,
+.st-key-submit_quantum_btn button p,
+.st-key-forced_classical_btn button p,
+.st-key-run_exp_btn button p {
+    color: #FFF9EF !important;
 }
 
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="column"],
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stColumn"] {
-    flex: 1 1 0 !important;
+.st-key-enter_game_btn button:hover:not(:disabled),
+.st-key-submit_quantum_btn button:hover:not(:disabled),
+.st-key-forced_classical_btn button:hover:not(:disabled),
+.st-key-run_exp_btn button:hover:not(:disabled) {
+    background-color: #274A36 !important;
+    box-shadow: 0 6px 16px rgba(49, 91, 67, 0.25) !important;
+    transform: translateY(-1px);
+}
+
+.st-key-submit_quantum_btn button:disabled {
+    background-color: #EAE0D0 !important;
+    color: #8B7863 !important;
+    border: 1.5px solid #D6C1A2 !important;
+    box-shadow: none !important;
+}
+
+.st-key-submit_quantum_btn button:disabled p {
+    color: #8B7863 !important;
+}
+
+.st-key-clear_sel_btn button,
+.st-key-inline_restart_btn button,
+.st-key-main_restart_btn button,
+.st-key-sidebar_restart_btn button,
+.st-key-sidebar_welcome_btn button,
+.st-key-sidebar_enter_game_btn button,
+.st-key-return_welcome_btn button {
+    background-color: #FFF9EF !important;
+    color: #493C30 !important;
+    border: 1.5px solid #D6C1A2 !important;
+}
+
+.st-key-clear_sel_btn button:hover:not(:disabled),
+.st-key-inline_restart_btn button:hover:not(:disabled),
+.st-key-main_restart_btn button:hover:not(:disabled),
+.st-key-sidebar_restart_btn button:hover:not(:disabled),
+.st-key-sidebar_welcome_btn button:hover:not(:disabled),
+.st-key-sidebar_enter_game_btn button:hover:not(:disabled),
+.st-key-return_welcome_btn button:hover:not(:disabled) {
+    background-color: #F3E8D7 !important;
+    border-color: #B9684F !important;
+}
+
+/* Rounded Box Navigation Menu Cards (Right Panel, vertical sidebar-like menu) */
+.st-key-qttt_nav_menu div[data-testid="stButton"] {
+    margin-bottom: 6px !important;
+}
+
+.st-key-qttt_nav_menu div[data-testid="stButton"] > button {
+    background-color: #FFF9EF !important;
+    color: #493C30 !important;
+    border: 1.5px solid #D6C1A2 !important;
+    border-radius: 12px !important;
+    padding: 9px 14px !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    box-shadow: 0 2px 8px rgba(73, 60, 48, 0.04) !important;
+}
+
+.st-key-qttt_nav_menu div[data-testid="stButton"] > button:hover {
+    background-color: #F7ECDC !important;
+    border-color: #B9684F !important;
+}
+
+.st-key-qttt_nav_menu div[data-testid="stButton"] > button div[data-testid="stMarkdownContainer"],
+.st-key-qttt_nav_menu div[data-testid="stButton"] > button p {
+    width: 100% !important;
+    text-align: left !important;
+    margin: 0 !important;
+    font-size: 0.90rem !important;
+    font-weight: 600 !important;
+    color: inherit !important;
+}
+
+.st-key-qttt_analytics_panel {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 16px;
+    padding: 16px 18px;
+    margin-top: 0.65rem;
+    box-shadow: 0 6px 18px rgba(73, 60, 48, 0.06);
+}
+
+/* Fixed, Stable, Connected 3x3 Playable Board Container (Left Column) */
+div[data-testid="stLayoutWrapper"]:has(> .st-key-qttt_board) {
+    width: min(100%, 420px) !important;
+    max-width: 420px !important;
     min-width: 0 !important;
+    margin: 0.35rem auto 0.85rem auto !important;
+    padding: 0 !important;
+    align-self: center !important;
+    box-sizing: border-box !important;
+}
+
+.st-key-qttt_board {
+    width: min(100%, 420px) !important;
+    max-width: 420px !important;
+    min-width: 0 !important;
+    flex: 0 0 auto !important;
+    align-self: center !important;
+    margin: 0.35rem auto 0.85rem auto !important;
+    padding: 0 !important;
+    border: 3px solid #D6C1A2 !important;
+    border-radius: 16px !important;
+    overflow: hidden !important;
+    gap: 0 !important;
+    row-gap: 0 !important;
+    background-color: #D6C1A2 !important;
+    box-shadow: 0 12px 26px rgba(73, 60, 48, 0.10) !important;
+    box-sizing: border-box !important;
+}
+
+div[data-testid="stLayoutWrapper"]:has(> .st-key-qttt_board) > .st-key-qttt_board {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+}
+
+.st-key-qttt_board div[data-testid="stVerticalBlock"],
+.st-key-qttt_board div[data-testid="stLayoutWrapper"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    gap: 0 !important;
+    row-gap: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+}
+
+.st-key-qttt_board [data-testid="stElementContainer"]:has(.qttt-board-flag),
+.st-key-qttt_board [data-testid="stMarkdown"]:has(.qttt-board-flag) {
+    display: none !important;
+    height: 0 !important;
+    margin: 0 !important;
     padding: 0 !important;
 }
 
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"] {
+.st-key-qttt_board div[data-testid="stHorizontalBlock"] {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: stretch !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    gap: 0 !important;
+    column-gap: 0 !important;
+    row-gap: 0 !important;
     margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
 }
 
-/* Square tile styling & shared grid lines for all 9 board buttons */
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"] > button {
+.st-key-qttt_board div[data-testid="column"],
+.st-key-qttt_board div[data-testid="stColumn"] {
+    flex: 1 1 0% !important;
+    width: calc(100% / 3) !important;
+    max-width: calc(100% / 3) !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+}
+
+.st-key-qttt_board div[data-testid="stElementContainer"],
+.st-key-qttt_board div[data-testid="stButton"] {
+    display: block !important;
     width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+}
+
+/* Identical square tactile tiles with sand grid lines */
+.st-key-qttt_board div[data-testid="stButton"] > button {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
     aspect-ratio: 1 / 1 !important;
     height: auto !important;
-    min-height: 96px !important;
+    min-height: 0 !important;
     border-radius: 0 !important;
     margin: 0 !important;
     padding: 8px 6px !important;
-    border: 1px solid #64748B !important;
+    border: 1px solid #D6C1A2 !important;
+    box-sizing: border-box !important;
     display: flex !important;
+    flex-direction: column !important;
     align-items: center !important;
-    justify-content: center !important;
-    transition: background-color 0.15s ease, box-shadow 0.15s ease;
+    justify-content: flex-start !important;
+    overflow: visible !important;
+    white-space: normal !important;
+    transition: background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-/* Base tile colors kept at minimal specificity so per-cell state CSS cleanly overrides them */
-:where(div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"]) > button {
-    background-color: #F8FAFC !important;
-    color: #0F172A !important;
+:where(.st-key-qttt_board div[data-testid="stButton"]) > button {
+    background-color: #FFF9EF !important;
+    color: #493C30 !important;
 }
 
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"] > button:hover:not(:disabled):not([kind="primary"]) {
-    background-color: #E2E8F0 !important;
+.st-key-qttt_board div[data-testid="stButton"] > button:hover:not(:disabled):not([kind="primary"]) {
+    background-color: #F4E9D8 !important;
+    box-shadow: inset 0 0 0 2px #B9684F !important;
 }
 
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"] > button[kind="primary"] {
-    background-color: #BAE6FD !important;
-    color: #0C4A6E !important;
-    box-shadow: inset 0 0 0 4px #0284C7 !important;
+.st-key-qttt_board div[data-testid="stButton"] > button[kind="primary"] {
+    background-color: #E4F2E8 !important;
+    color: #244231 !important;
+    box-shadow: inset 0 0 0 3px #315B43 !important;
 }
 
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"] > button:disabled {
+.st-key-qttt_board div[data-testid="stButton"] > button:disabled {
     opacity: 1 !important;
     cursor: default !important;
 }
 
-div[data-testid="stVerticalBlock"]:has(.qttt-board-flag):not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag)) div[data-testid="stButton"] p {
-    text-align: center !important;
+.st-key-qttt_board div[data-testid="stButton"] > button div[data-testid="stMarkdownContainer"] {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
     margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+}
+
+.st-key-qttt_board div[data-testid="stButton"] > button p {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    text-align: center !important;
+    line-height: 1.25 !important;
+    font-size: 0.76rem !important;
+    color: inherit !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+}
+
+.st-key-qttt_board div[data-testid="stButton"] > button p::first-line {
+    font-size: 0.76rem !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.02em !important;
+    color: #8B7863 !important;
     line-height: 1.35 !important;
-    font-size: 0.95rem !important;
-    white-space: pre-line !important;
-    word-break: break-word !important;
+}
+
+.st-key-qttt_board div[data-testid="stButton"] > button p strong {
+    display: inline-block !important;
+    margin-top: 18px !important;
+    margin-bottom: 4px !important;
+    font-size: 0.90rem !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
 }
 </style>
 """
 
+_CONTAINER_PARAMS = inspect.signature(st.container).parameters
+
+
+def _container_kwargs(key: str, *, width: int | None = None) -> dict[str, object]:
+    kwargs: dict[str, object] = {}
+    if "key" in _CONTAINER_PARAMS:
+        kwargs["key"] = key
+    if width is not None and "width" in _CONTAINER_PARAMS:
+        kwargs["width"] = width
+    return kwargs
+
+
+_BOARD_CONTAINER_KWARGS = _container_kwargs("qttt_board", width=420)
+_NAV_CONTAINER_KWARGS = _container_kwargs("qttt_nav_menu")
+_ANALYTICS_CONTAINER_KWARGS = _container_kwargs("qttt_analytics_panel")
+
+_BUTTON_STRETCH_KWARGS: dict[str, object] = (
+    {"width": "stretch"}
+    if "width" in inspect.signature(st.button).parameters
+    else {"use_container_width": True}
+)
+
 
 def _ensure_session_state() -> None:
     """Initialize persistent Streamlit session state across reruns."""
+    if "screen" not in st.session_state:
+        st.session_state["screen"] = "welcome"
+    if "active_view" not in st.session_state or st.session_state["active_view"] not in _VALID_VIEWS:
+        st.session_state["active_view"] = "circuit"
     if "engine" not in st.session_state:
         st.session_state["engine"] = GameEngine()
     if "selected_cells" not in st.session_state:
@@ -164,6 +718,25 @@ def _ensure_session_state() -> None:
 
 def _get_engine() -> GameEngine:
     return st.session_state["engine"]
+
+
+def _enter_game_callback() -> None:
+    """Navigate from welcome screen to the game screen without resetting an active game."""
+    st.session_state["screen"] = "game"
+    st.session_state["last_error"] = None
+
+
+def _return_to_welcome_callback() -> None:
+    """Return to the welcome screen safely while preserving all current game state."""
+    st.session_state["screen"] = "welcome"
+    st.session_state["last_error"] = None
+
+
+def _set_active_view_callback(view_key: str) -> None:
+    """Switch active analytics view in the right column without altering game state."""
+    if view_key in _VALID_VIEWS:
+        st.session_state["active_view"] = view_key
+        st.session_state["last_error"] = None
 
 
 def _get_cached_distribution(engine: GameEngine) -> QuantumStateDistribution | None:
@@ -298,7 +871,7 @@ def _restart_game() -> None:
     engine.restart(sampler_seed=seed_val)
     st.session_state["selected_cells"] = []
     st.session_state["last_error"] = None
-    st.session_state["last_notice"] = "Game restarted."
+    st.session_state["last_notice"] = "Match restarted."
     st.session_state["last_experiment"] = None
     st.session_state["last_experiment_turn"] = None
     st.session_state["experiment_error"] = None
@@ -352,71 +925,145 @@ def _get_active_quantum_moves(engine: GameEngine) -> list[QuantumMove]:
     ]
 
 
-def _format_tile_label(cell_info: CellDisplayInfo, forced_turn: bool, game_over: bool) -> str:
-    """Format multi-line Markdown button text rendered inside a square board tile."""
+def _format_tile_label(
+    cell_info: CellDisplayInfo,
+    selection_order: int | None,
+    forced_turn: bool,
+    game_over: bool,
+) -> str:
+    """Format compact Markdown text rendered inside a fixed-size square board tile."""
     if cell_info.is_collapsed:
         owner = cell_info.owner.value if cell_info.owner is not None else "?"
         if cell_info.in_winning_line:
-            return f"#{cell_info.index}  \n**{owner}** ★  \nWin ({cell_info.primary_label})"
+            return f"#{cell_info.index}  \n**{owner}**  \n★ Win ({cell_info.primary_label})"
         return f"#{cell_info.index}  \n**{owner}**  \n({cell_info.primary_label})"
 
     if cell_info.is_selected:
+        order_tag = "1st" if selection_order == 1 else "2nd"
         if cell_info.status == "spooky":
-            return f"✓ #{cell_info.index}  \n**{cell_info.primary_label}**  \nSelected"
-        return f"✓ #{cell_info.index}  \nSelected"
+            return f"{order_tag} • #{cell_info.index}  \n**{cell_info.primary_label}**  \nSelected"
+        return f"{order_tag} • #{cell_info.index}  \n**Selected**"
 
     if cell_info.status == "spooky":
         return f"#{cell_info.index}  \n**{cell_info.primary_label}**  \nQuantum"
 
     if game_over:
-        return f"#{cell_info.index}  \n—  \nEmpty"
+        return f"#{cell_info.index}  \n**Empty**"
 
     if forced_turn:
-        return f"#{cell_info.index}  \nFinal Cell"
+        return f"#{cell_info.index}  \n**Final Cell**"
 
-    return f"#{cell_info.index}  \nAvailable"
+    return f"#{cell_info.index}  \n**Available**"
 
 
-def _build_tile_state_css(board_info: list[CellDisplayInfo]) -> str:
-    """Generate per-cell tile CSS rules for collapsed X/O, winning, spooky, and selected states."""
-    scope = (
-        'div[data-testid="stVerticalBlock"]:has(.qttt-board-flag)'
-        ':not(:has(div[data-testid="stVerticalBlock"] .qttt-board-flag))'
-    )
+def _build_tile_state_css(
+    board_info: list[CellDisplayInfo],
+    selected_cells: list[int],
+) -> str:
+    """Generate per-cell tile CSS for empty, 1st/2nd selected, lavender quantum, X/O, and win states."""
     rules: list[str] = []
     for cell_info in board_info:
-        selector = f"{scope} .st-key-cell_btn_{cell_info.index} button"
+        selector = f".st-key-qttt_board .st-key-cell_btn_{cell_info.index} button"
+        mark_selector = f"{selector} p strong"
         if cell_info.in_winning_line:
             rules.append(
-                f"{selector} {{ background-color: #DCFCE7 !important; color: #14532D !important; "
-                "box-shadow: inset 0 0 0 3px #16A34A !important; }"
+                f"{selector} {{ background-color: #CFE3D4 !important; color: #234633 !important; "
+                "box-shadow: inset 0 0 0 3px #315B43 !important; }"
+            )
+            rules.append(
+                f"{mark_selector} {{ color: #234633 !important; font-size: 2.05rem !important; "
+                "font-weight: 800 !important; line-height: 1.05 !important; margin-top: 6px !important; "
+                "margin-bottom: 4px !important; }}"
             )
         elif cell_info.is_collapsed:
             if cell_info.owner is Player.X:
                 rules.append(
-                    f"{selector} {{ background-color: #DBEAFE !important; color: #1E3A8A !important; }}"
+                    f"{selector} {{ background-color: #EAF2EC !important; color: #315B43 !important; "
+                    "box-shadow: inset 0 0 0 1px rgba(49, 91, 67, 0.30) !important; }"
+                )
+                mark_color = "#315B43"
+            else:
+                rules.append(
+                    f"{selector} {{ background-color: #F8EBE5 !important; color: #B9684F !important; "
+                    "box-shadow: inset 0 0 0 1px rgba(185, 104, 79, 0.32) !important; }"
+                )
+                mark_color = "#B9684F"
+            rules.append(
+                f"{mark_selector} {{ color: {mark_color} !important; font-size: 2.05rem !important; "
+                "font-weight: 800 !important; line-height: 1.05 !important; margin-top: 6px !important; "
+                "margin-bottom: 4px !important; }}"
+            )
+        elif cell_info.is_selected:
+            order = selected_cells.index(cell_info.index) + 1 if cell_info.index in selected_cells else 1
+            if order == 1:
+                rules.append(
+                    f"{selector} {{ background-color: #E4F2E8 !important; color: #244231 !important; "
+                    "box-shadow: inset 0 0 0 3px #315B43 !important; }"
                 )
             else:
                 rules.append(
-                    f"{selector} {{ background-color: #FFEDD5 !important; color: #9A3412 !important; }}"
+                    f"{selector} {{ background-color: #D2E8DA !important; color: #1E3A2A !important; "
+                    "box-shadow: inset 0 0 0 3px #1F4531, inset 0 0 0 6px #D6C1A2 !important; }"
                 )
-        elif cell_info.is_selected:
-            rules.append(
-                f"{selector} {{ background-color: #BAE6FD !important; color: #0C4A6E !important; "
-                "box-shadow: inset 0 0 0 4px #0284C7 !important; }}"
-            )
+            if cell_info.status == "spooky":
+                rules.append(
+                    f"{mark_selector} {{ color: #4A3A70 !important; font-size: 0.90rem !important; "
+                    "margin-top: 10px !important; margin-bottom: 4px !important; }}"
+                )
         elif cell_info.status == "spooky":
             rules.append(
-                f"{selector} {{ background-color: #ECFEFF !important; color: #155E75 !important; }}"
+                f"{selector} {{ background-color: #EDE8F6 !important; color: #5E4B8B !important; "
+                "box-shadow: inset 0 0 0 1.5px #B7A6D8 !important; }"
+            )
+            rules.append(
+                f"{mark_selector} {{ color: #5E4B8B !important; font-size: 0.90rem !important; "
+                "margin-top: 10px !important; margin-bottom: 4px !important; }}"
             )
     return "<style>\n" + "\n".join(rules) + "\n</style>"
 
 
+def _build_nav_state_css(active_view: str) -> str:
+    """Highlight the currently selected analytics navigation box card."""
+    return (
+        "<style>\n"
+        f".st-key-qttt_nav_menu .st-key-nav_btn_{active_view} button {{\n"
+        "    background-color: #EAF2EC !important;\n"
+        "    color: #244231 !important;\n"
+        "    border-color: #315B43 !important;\n"
+        "    box-shadow: inset 4px 0 0 0 #315B43, 0 3px 10px rgba(49, 91, 67, 0.10) !important;\n"
+        "}\n"
+        "</style>"
+    )
+
+
 def _render_sidebar(engine: GameEngine) -> None:
-    """Render game controls, Experiment Mode launcher, and rules in sidebar."""
+    """Render clean board-game sidebar navigation, restart controls, status, and rules."""
+    state = engine.state
+    current_screen = st.session_state.get("screen", "welcome")
     with st.sidebar:
-        st.header("Controls & Rules")
-        st.button("🔄 Restart Game", key="sidebar_restart_btn", on_click=_restart_game)
+        st.header("♟️ Table Controls")
+
+        if current_screen == "game":
+            st.button(
+                "🏠 Welcome Screen",
+                key="sidebar_welcome_btn",
+                on_click=_return_to_welcome_callback,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+        else:
+            st.button(
+                "🎲 Enter Game",
+                key="sidebar_enter_game_btn",
+                on_click=_enter_game_callback,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+
+        st.button(
+            "↻ Restart Game",
+            key="sidebar_restart_btn",
+            on_click=_restart_game,
+            **_BUTTON_STRETCH_KWARGS,
+        )
 
         use_seed = st.checkbox("Use deterministic collapse seed", key="use_fixed_seed")
         if use_seed:
@@ -430,74 +1077,86 @@ def _render_sidebar(engine: GameEngine) -> None:
             )
 
         st.divider()
-        st.subheader("🧪 Quantum Experiment Mode")
-        st.caption(
-            "Sample an active quantum move repeatedly using Qiskit StatevectorSampler "
-            "without altering the current game state."
-        )
-        active_moves = _get_active_quantum_moves(engine)
-        if not active_moves:
-            st.info("Play a quantum move to select an active move for repeated sampling.")
+        st.subheader("Match Status")
+        if state.is_game_over:
+            status_note = f"Finished ({state.win_result.status.value})"
         else:
-            move_ids = [m.move_id for m in active_moves]
-            move_labels = {
-                m.move_id: f"Move #{m.move_id} ({m.player.value}: Cell {m.cell_a} ↔ {m.cell_b}, anc[{m.ancilla_index}])"
-                for m in active_moves
-            }
-            st.selectbox(
-                "Active Move to Sample",
-                options=move_ids,
-                format_func=lambda mid: move_labels[mid],
-                key="exp_move_id",
-            )
-            st.selectbox(
-                "Measurement Shots",
-                options=list(VALID_EXPERIMENT_SHOTS),
-                index=2,
-                key="exp_shots",
-            )
-            exp_use_seed = st.checkbox("Use fixed experiment seed", key="exp_use_seed")
-            if exp_use_seed:
-                st.number_input(
-                    "Experiment Seed",
-                    min_value=0,
-                    max_value=2_000_000_000,
-                    value=123,
-                    step=1,
-                    key="exp_seed_val",
-                )
-            st.button(
-                "▶️ Run Sampling Experiment",
-                key="run_exp_btn",
-                type="primary",
-                on_click=_run_experiment_callback,
-            )
-
-        if st.session_state["experiment_error"]:
-            st.error(st.session_state["experiment_error"])
+            status_note = f"Player {state.current_player.value}'s Turn • Move #{state.next_move_id}"
+        st.caption(status_note)
+        st.caption(
+            f"Collapsed Cells: {len(state.collapsed_cells)} / 9 • "
+            f"Active Quantum Moves: {len(state.active_move_ids)}"
+        )
 
         st.divider()
-        with st.expander("How Quantum Tic-Tac-Toe Works", expanded=False):
+        with st.expander("📖 Rules & Instructions", expanded=False):
             st.markdown(
                 """
-1. **Quantum Moves:** Select **two distinct uncollapsed cells** to create a superposition (`H`, `X`, `CX`) on a move ancilla coupled to those two board qubits.
-2. **Cycles & Collapse:** When moves form a cycle in the NetworkX constraint graph:
-   - **Quantum Measurement:** `StatevectorSampler` (`shots=1`) samples the trigger ancilla.
-   - **Classical BFS Cascade:** Remaining edges in that cyclic component are forced deterministically to unique cells.
-3. **Forced 9th Classical Move:** When 1 uncollapsed cell remains, the active player claims it classically without a new ancilla.
-4. **Simultaneous-Win Tie-Breaker:** If a collapse completes lines for both X and O, the line with the **smallest maximum `move_id`** wins (`1.0` vs `0.5`).
+1. **Quantum Moves:** Pick **two uncollapsed cells** to place a mark in two-cell superposition (`H`, `X`, `CX`).
+2. **Cycles & Collapse:** When moves form a cycle in the constraint graph:
+   - **Quantum Measurement:** Qiskit `StatevectorSampler` (`shots=1`) samples the trigger move's ancilla.
+   - **Classical BFS Cascade:** Remaining cycle/component moves settle deterministically.
+3. **Final 9th Move:** If 1 uncollapsed cell remains, claim it classically without creating an ancilla.
+4. **Simultaneous Win:** If both X and O complete a row together, the line with the **smallest maximum `move_id`** wins.
                 """
             )
 
 
-def _render_header(engine: GameEngine) -> None:
-    """Render title, overview, status metrics, and win/draw banner."""
-    st.title("⚛️ Quantum Tic-Tac-Toe")
-    st.caption(
-        "Two-player turn-based Quantum Tic-Tac-Toe powered by Qiskit 2.x StatevectorSampler, "
-        "exact statevector probability analysis, NetworkX cycle detection, and BFS cascade collapse."
+def _render_welcome_screen(engine: GameEngine) -> None:
+    """Render the dedicated warm cozy welcome/landing screen."""
+    preview_cells = [
+        ("0", "X", "x-cell", "x"),
+        ("1", "X₁, O₂", "q-cell", "q"),
+        ("2", "", "", ""),
+        ("3", "", "", ""),
+        ("4", "O", "o-cell", "o"),
+        ("5", "O₂, X₃", "q-cell", "q"),
+        ("6", "", "", ""),
+        ("7", "X₁", "q-cell", "q"),
+        ("8", "X", "x-cell", "x"),
+    ]
+    preview_html = "".join(
+        f'<div class="qttt-preview-cell {cls}">'
+        f'<span class="qttt-preview-num">#{idx}</span>'
+        f'<span class="qttt-preview-mark {mcls}">{html.escape(mark) if mark else "·"}</span>'
+        "</div>"
+        for idx, mark, cls, mcls in preview_cells
     )
 
+    _, center_col, _ = st.columns([0.55, 2.2, 0.55])
+    with center_col:
+        st.title("Quantum Tic-Tac-Toe")
+        st.markdown(
+            '<div class="qttt-welcome-card">'
+            '<div class="qttt-welcome-tag">Cozy Tabletop Quantum Strategy</div>'
+            '<p class="qttt-welcome-subtitle">'
+            "Play two-cell quantum superpositions across a classic 3×3 wooden-style grid. "
+            "Watch cycles form in the move graph and collapse through real Qiskit StatevectorSampler measurements."
+            "</p>"
+            '<div class="qttt-welcome-meta">Two players | 3×3 board | Quantum moves</div>'
+            f'<div class="qttt-preview-grid">{preview_html}</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
+        _, btn_col, _ = st.columns([0.8, 1.4, 0.8])
+        with btn_col:
+            st.button(
+                "Enter Game",
+                key="enter_game_btn",
+                type="primary",
+                on_click=_enter_game_callback,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+            if engine.state.history:
+                st.caption(
+                    f"Match in progress (Turn {len(engine.state.history)} played) — "
+                    "clicking Enter Game resumes your current board."
+                )
+
+
+def _render_game_header(engine: GameEngine) -> None:
+    """Render constant-height header + telemetry row so board position never shifts."""
     state = engine.state
     status_labels = {
         GameStatus.IN_PROGRESS: "In Progress",
@@ -505,6 +1164,26 @@ def _render_header(engine: GameEngine) -> None:
         GameStatus.O_WIN: "Player O Wins!",
         GameStatus.DRAW: "Draw",
     }
+
+    if state.is_game_over:
+        badge_cls = "turn-x" if state.win_result.status is GameStatus.X_WIN else (
+            "turn-o" if state.win_result.status is GameStatus.O_WIN else ""
+        )
+        badge_text = status_labels[state.win_result.status]
+    else:
+        badge_cls = "turn-x" if state.current_player is Player.X else "turn-o"
+        badge_text = f"Player {state.current_player.value}'s Turn"
+
+    st.markdown(
+        '<div class="qttt-header-banner">'
+        "<div>"
+        '<div class="qttt-header-title">Quantum Tic-Tac-Toe</div>'
+        '<div class="qttt-header-sub">Two players | 3×3 board | Qiskit StatevectorSampler &amp; NetworkX cycles</div>'
+        "</div>"
+        f'<div class="qttt-turn-badge {badge_cls}">{html.escape(badge_text)}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Game Status", status_labels[state.win_result.status])
@@ -516,46 +1195,66 @@ def _render_header(engine: GameEngine) -> None:
     c4.metric("Active Quantum Moves", len(state.active_move_ids))
     c5.metric("Collapsed Cells", f"{len(state.collapsed_cells)} / 9")
 
-    if state.is_game_over:
-        wr = state.win_result
-        score_text = f"Scores — X: {wr.scores[Player.X]:.1f} | O: {wr.scores[Player.O]:.1f}"
-        if wr.status is GameStatus.DRAW:
-            st.info(f"**{wr.reason}** ({score_text})")
-        else:
-            winner_player = Player.X if wr.status is GameStatus.X_WIN else Player.O
-            win_lines = wr.winning_lines.get(winner_player, ())
-            lines_text = ", ".join(str(line) for line in win_lines) if win_lines else "—"
-            st.success(
-                f"**Winner: Player {winner_player.value}** • **Winning Line(s): `{lines_text}`** — "
-                f"{wr.reason} ({score_text})"
+
+def _render_player_summary_cards(engine: GameEngine) -> None:
+    """Render cozy Player X (forest green) and Player O (terracotta) summary cards below board."""
+    state = engine.state
+    col_x, col_o = st.columns(2, gap="small")
+
+    for col, player in ((col_x, Player.X), (col_o, Player.O)):
+        is_x = player is Player.X
+        color_cls = "x" if is_x else "o"
+        active_cls = ""
+        if not state.is_game_over and state.current_player is player:
+            active_cls = "x-active" if is_x else "o-active"
+
+        collapsed = [
+            f"#{c.index}"
+            for c in state.cells
+            if c.collapsed_mark is not None and c.collapsed_mark.player is player
+        ]
+        active_marks = [
+            format_move_subscript(m.player, m.move_id)
+            for m in state.moves
+            if m.player is player and m.move_id in state.active_move_ids
+        ]
+        score_text = f"Score: {state.win_result.scores[player]:.1f}" if state.is_game_over else "Match live"
+        status_tag = "Active Turn" if (not state.is_game_over and state.current_player is player) else score_text
+
+        with col:
+            st.markdown(
+                f'<div class="qttt-player-card {active_cls}">'
+                f'<div class="qttt-player-title {color_cls}">'
+                f'Player {player.value} • {"Forest Green" if is_x else "Terracotta"}</div>'
+                '<div class="qttt-player-meta">'
+                f'{html.escape(status_tag)}<br>'
+                f'Collapsed: {len(collapsed)} ({html.escape(", ".join(collapsed) if collapsed else "None")})<br>'
+                f'Quantum: {len(active_marks)} ({html.escape(", ".join(active_marks) if active_marks else "None")})'
+                "</div></div>",
+                unsafe_allow_html=True,
             )
 
-    if st.session_state["last_error"]:
-        st.error(st.session_state["last_error"])
-    elif st.session_state["last_notice"]:
-        st.info(st.session_state["last_notice"])
-        st.session_state["last_notice"] = None
 
-
-def _render_board_section(engine: GameEngine) -> None:
-    """Render one connected square 3x3 interactive Tic-Tac-Toe board and move controls.
-
-    Each cell is rendered directly as a square Streamlit button tile inside a
-    3-column x 3-row layout (with zero nested `st.columns`).
-    """
-    st.subheader("Interactive 3×3 Quantum Board")
+def _render_board_column(engine: GameEngine) -> None:
+    """Render the fixed-position 3x3 interactive board and player badges in the left column."""
     selected_cells: list[int] = list(st.session_state["selected_cells"])
     board_info = build_board_representation(engine.state, selected_cells=selected_cells)
-    st.markdown(_build_tile_state_css(board_info), unsafe_allow_html=True)
+    st.markdown(_build_tile_state_css(board_info, selected_cells), unsafe_allow_html=True)
 
-    with st.container():
+    with st.container(**_BOARD_CONTAINER_KWARGS):
         st.markdown('<span class="qttt-board-flag"></span>', unsafe_allow_html=True)
         for row in range(3):
             cols = st.columns(3, gap="small")
             for col in range(3):
                 cell_info = board_info[row * 3 + col]
+                sel_order = (
+                    selected_cells.index(cell_info.index) + 1
+                    if cell_info.index in selected_cells
+                    else None
+                )
                 tile_label = _format_tile_label(
                     cell_info,
+                    selection_order=sel_order,
                     forced_turn=engine.is_forced_classical_turn,
                     game_over=engine.state.is_game_over,
                 )
@@ -567,65 +1266,142 @@ def _render_board_section(engine: GameEngine) -> None:
                         disabled=not cell_info.is_selectable,
                         on_click=_toggle_cell_selection,
                         args=(cell_info.index,),
+                        **_BUTTON_STRETCH_KWARGS,
                     )
 
-    _render_move_controls(engine, selected_cells)
+    _render_player_summary_cards(engine)
 
 
-def _render_move_controls(engine: GameEngine, selected_cells: list[int]) -> None:
-    """Render quantum two-cell submission controls or forced 9th move controls at top level."""
-    if engine.state.is_game_over:
-        c_left, c_mid, c_right = st.columns([0.55, 3.0, 0.55])
-        with c_mid:
-            st.markdown("**Game Complete.** Start a new match below.")
-            st.button("🔄 Restart Game", key="main_restart_btn", on_click=_restart_game)
-        return
-
+def _render_move_controls(engine: GameEngine) -> None:
+    """Render Slot 1 / Slot 2 move controls, action buttons, and feedback inside right column."""
+    selected_cells: list[int] = list(st.session_state["selected_cells"])
     current = engine.state.current_player
-    if engine.is_forced_classical_turn:
-        final_cell = engine.state.uncollapsed_cells[0]
-        c_left, c_mid, c_right = st.columns([0.55, 3.0, 0.55])
-        with c_mid:
-            st.info(
-                f"**Forced Classical 9th Move Required:** Only **Cell {final_cell}** remains uncollapsed, "
-                "so two distinct cells cannot be selected for a quantum superposition. "
-                f"Player **{current.value}** must claim Cell {final_cell} classically (no new ancilla qubit is created)."
+
+    if engine.state.is_game_over:
+        wr = engine.state.win_result
+        score_text = f"Scores — X: {wr.scores[Player.X]:.1f} | O: {wr.scores[Player.O]:.1f}"
+        if wr.status is GameStatus.DRAW:
+            st.info(f"**{wr.reason}** ({score_text})")
+        else:
+            winner_player = Player.X if wr.status is GameStatus.X_WIN else Player.O
+            win_lines = wr.winning_lines.get(winner_player, ())
+            lines_text = ", ".join(str(line) for line in win_lines) if win_lines else "—"
+            st.success(
+                f"**Winner: Player {winner_player.value}** • **Winning Line(s): `{lines_text}`** — "
+                f"{wr.reason} ({score_text})"
             )
+        st.button(
+            "↻ Restart Game",
+            key="main_restart_btn",
+            on_click=_restart_game,
+            **_BUTTON_STRETCH_KWARGS,
+        )
+    elif engine.is_forced_classical_turn:
+        final_cell = engine.state.uncollapsed_cells[0]
+        st.info(
+            f"**Forced Classical 9th Move Required:** Only **Cell {final_cell}** remains uncollapsed, "
+            "so two distinct cells cannot be selected for superposition. "
+            f"Player **{current.value}** must claim Cell {final_cell} classically (no ancilla allocated)."
+        )
+        c_claim, c_restart = st.columns([2, 1], gap="small")
+        with c_claim:
             st.button(
-                f"Claim Final Cell #{final_cell} as Player {current.value}",
+                f"Claim Final Cell #{final_cell} ({current.value}{engine.state.next_move_id})",
                 key="forced_classical_btn",
                 type="primary",
                 on_click=_submit_forced_classical_move,
                 args=(final_cell,),
+                **_BUTTON_STRETCH_KWARGS,
             )
-        return
+        with c_restart:
+            st.button(
+                "↻ Restart",
+                key="inline_restart_btn",
+                on_click=_restart_game,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+    else:
+        slot1_label = f"Slot 1: Cell #{selected_cells[0]}" if len(selected_cells) >= 1 else "Slot 1: Empty"
+        slot2_label = f"Slot 2: Cell #{selected_cells[1]}" if len(selected_cells) == 2 else "Slot 2: Empty"
+        slot1_cls = "slot1-filled" if len(selected_cells) >= 1 else ""
+        slot2_cls = "slot2-filled" if len(selected_cells) == 2 else ""
 
-    sel_display = (
-        "None"
-        if not selected_cells
-        else " ↔ ".join(f"Cell {idx}" for idx in selected_cells)
-    )
-    row_cols = st.columns([0.55, 1.45, 0.8, 0.75, 0.55])
-    with row_cols[1]:
+        if len(selected_cells) == 2:
+            instruction = f"Ready to submit quantum move {current.value}{engine.state.next_move_id}."
+        elif len(selected_cells) == 1:
+            instruction = "Select 1 more uncollapsed cell on the board for Slot 2."
+        else:
+            instruction = "Select 2 uncollapsed cells on the board."
+
+        sel_display = (
+            "None"
+            if not selected_cells
+            else " ↔ ".join(f"Cell {idx}" for idx in selected_cells)
+        )
+
+        st.markdown(
+            '<div class="qttt-card-box">'
+            '<div class="qttt-slots-row">'
+            f'<span class="qttt-slot-chip {slot1_cls}">{html.escape(slot1_label)}</span>'
+            '<span style="color:#8B7863;font-weight:700;">⇄</span>'
+            f'<span class="qttt-slot-chip {slot2_cls}">{html.escape(slot2_label)}</span>'
+            "</div>"
+            f'<p class="qttt-instruction-line">{html.escape(instruction)}</p>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
         st.markdown(f"**Player {current.value} Selection:** `{sel_display}`")
-        st.button(
-            f"Submit Quantum Move ({current.value}{engine.state.next_move_id})",
-            key="submit_quantum_btn",
-            type="primary",
-            disabled=len(selected_cells) != 2,
-            on_click=_submit_quantum_move,
-        )
-    with row_cols[2]:
-        st.markdown("&nbsp;", unsafe_allow_html=True)
-        st.button(
-            "Clear Selection",
-            key="clear_sel_btn",
-            disabled=len(selected_cells) == 0,
-            on_click=_clear_selection,
-        )
-    with row_cols[3]:
-        st.markdown("&nbsp;", unsafe_allow_html=True)
-        st.button("Restart", key="inline_restart_btn", on_click=_restart_game)
+
+        b_submit, b_clear, b_restart = st.columns([1.4, 0.85, 0.75], gap="small")
+        with b_submit:
+            st.button(
+                "Submit Quantum Move",
+                key="submit_quantum_btn",
+                type="primary",
+                disabled=len(selected_cells) != 2,
+                on_click=_submit_quantum_move,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+        with b_clear:
+            st.button(
+                "Clear Selection",
+                key="clear_sel_btn",
+                disabled=len(selected_cells) == 0,
+                on_click=_clear_selection,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+        with b_restart:
+            st.button(
+                "Restart",
+                key="inline_restart_btn",
+                on_click=_restart_game,
+                **_BUTTON_STRETCH_KWARGS,
+            )
+
+    if st.session_state["last_error"]:
+        st.error(st.session_state["last_error"])
+    elif st.session_state["last_notice"]:
+        st.info(st.session_state["last_notice"])
+        st.session_state["last_notice"] = None
+
+
+def _render_navigation_menu() -> str:
+    """Render 8 rounded selectable navigation box cards below move controls."""
+    active_view: str = st.session_state.get("active_view", "circuit")
+    st.markdown(_build_nav_state_css(active_view), unsafe_allow_html=True)
+    st.markdown('<div class="qttt-section-label">Quantum Table Inspector</div>', unsafe_allow_html=True)
+
+    with st.container(**_NAV_CONTAINER_KWARGS):
+        for view_key, label in _NAV_ITEMS:
+            display_label = f"● {label}" if view_key == active_view else label
+            st.button(
+                display_label,
+                key=f"nav_btn_{view_key}",
+                on_click=_set_active_view_callback,
+                args=(view_key,),
+                **_BUTTON_STRETCH_KWARGS,
+            )
+    return active_view
 
 
 def _render_collapse_tab(engine: GameEngine) -> None:
@@ -700,7 +1476,8 @@ def _render_collapse_tab(engine: GameEngine) -> None:
 
 
 def _render_circuit_tab(engine: GameEngine) -> None:
-    """Render improved Qiskit circuit visualization with fold control and fallback."""
+    """Render Qiskit circuit visualization with fold control and ASCII fallback."""
+    st.subheader("Quantum Circuit")
     compat = engine.quantum_engine.compatibility_report
     qiskit_ver = compat.qiskit_version if compat else "2.x"
     num_ancillas = len([m for m in engine.state.moves if not m.is_classical_forced])
@@ -733,14 +1510,16 @@ def _render_circuit_tab(engine: GameEngine) -> None:
 
 def _render_probabilities_tab(engine: GameEngine) -> None:
     """Render actual statevector basis-state and move-marginal probability visualizations."""
+    st.subheader("Quantum State Probabilities")
     dist = _get_cached_distribution(engine)
     if dist is None:
         st.info("Quantum circuit is not initialized.")
         return
 
-    m1, m2, m3, m4 = st.columns(4)
+    m1, m2 = st.columns(2)
     m1.metric("Normalization ∑|αᵢ|²", f"{dist.normalization_sum:.8f}")
     m2.metric("Board / Ancilla Qubits", f"{dist.num_board_qubits} / {dist.num_ancilla_qubits}")
+    m3, m4 = st.columns(2)
     m3.metric("Non-Zero Basis States", dist.nonzero_basis_count)
     m4.metric("Active Quantum Moves", len(engine.state.active_move_ids))
 
@@ -803,35 +1582,80 @@ def _render_probabilities_tab(engine: GameEngine) -> None:
 
 
 def _render_experiment_tab(engine: GameEngine) -> None:
-    """Render the Quantum Measurement Experiment Dashboard and statistics."""
+    """Render self-contained Experiment Mode controls and sampling statistics."""
     st.subheader("Quantum Measurement Experiment Dashboard")
+    st.caption(
+        "Sample an active quantum move repeatedly using Qiskit StatevectorSampler "
+        "without altering the current game state."
+    )
+
+    active_moves = _get_active_quantum_moves(engine)
+    if not active_moves:
+        st.info("Play a quantum move on the board to select an active move for repeated sampling.")
+    else:
+        move_ids = [m.move_id for m in active_moves]
+        move_labels = {
+            m.move_id: f"Move #{m.move_id} ({m.player.value}: Cell {m.cell_a} ↔ {m.cell_b}, anc[{m.ancilla_index}])"
+            for m in active_moves
+        }
+        e_move_col, e_shots_col = st.columns([1.4, 1.0], gap="small")
+        with e_move_col:
+            st.selectbox(
+                "Active Move to Sample",
+                options=move_ids,
+                format_func=lambda mid: move_labels[mid],
+                key="exp_move_id",
+            )
+        with e_shots_col:
+            st.selectbox(
+                "Measurement Shots",
+                options=list(VALID_EXPERIMENT_SHOTS),
+                index=2,
+                key="exp_shots",
+            )
+
+        exp_use_seed = st.checkbox("Use fixed experiment seed", key="exp_use_seed")
+        if exp_use_seed:
+            st.number_input(
+                "Experiment Seed",
+                min_value=0,
+                max_value=2_000_000_000,
+                value=123,
+                step=1,
+                key="exp_seed_val",
+            )
+        st.button(
+            "▶️ Run Sampling Experiment",
+            key="run_exp_btn",
+            type="primary",
+            on_click=_run_experiment_callback,
+            **_BUTTON_STRETCH_KWARGS,
+        )
+
+    if st.session_state["experiment_error"]:
+        st.error(st.session_state["experiment_error"])
+
     result: SamplingExperimentResult | None = st.session_state.get("last_experiment")
     if result is None:
-        st.info(
-            "Use the **Quantum Experiment Mode** controls in the left sidebar to choose an active move "
-            "and shot count (`100`, `500`, `1000`, or `5000`), then click **Run Sampling Experiment**."
-        )
         return
 
     exp_turn = st.session_state.get("last_experiment_turn")
     if exp_turn != len(engine.state.history):
         st.warning(
             f"This experiment was captured at Turn {exp_turn} (the game is now at Turn {len(engine.state.history)}). "
-            "Re-run from the sidebar to sample the latest circuit."
+            "Re-run to sample the latest circuit."
         )
 
-    s1, s2, s3, s4, s5 = st.columns(5)
+    s1, s2, s3 = st.columns(3)
     s1.metric("Total Shots", result.shots)
     s2.metric("Max |Δp| Error", f"{result.max_absolute_error:.4f}")
     s3.metric("1σ Std Error √(pq/N)", f"{result.standard_error:.4f}")
+    s4, s5 = st.columns(2)
     s4.metric("Theory Norm ∑|α|²", f"{result.theoretical_normalization:.6f}")
     s5.metric("Empirical Norm ∑p̂", f"{result.empirical_normalization:.6f}")
 
-    c_left, c_right = st.columns(2)
-    with c_left:
-        st.plotly_chart(build_experiment_counts_chart(result), key="exp_counts_chart")
-    with c_right:
-        st.plotly_chart(build_experiment_comparison_chart(result), key="exp_compare_chart")
+    st.plotly_chart(build_experiment_counts_chart(result), key="exp_counts_chart")
+    st.plotly_chart(build_experiment_comparison_chart(result), key="exp_compare_chart")
 
     stats_rows = [
         {
@@ -861,6 +1685,27 @@ def _render_experiment_tab(engine: GameEngine) -> None:
     )
 
 
+def _render_move_graph_tab(engine: GameEngine) -> None:
+    """Render NetworkX constraint graph and latest cycle highlight."""
+    st.subheader("Move Graph")
+    latest_collapse = engine.state.history[-1].collapse_event if engine.state.history else None
+    highlight_cycle = (
+        latest_collapse.cascade_resolution.cycle_move_ids if latest_collapse is not None else None
+    )
+    st.caption(
+        "Nodes represent board cells (0–8) and edges represent quantum moves. "
+        "Solid forest-green (X) and terracotta (O) lines show active superpositions; "
+        "dotted taupe lines are past collapsed moves; crimson highlights the latest cycle."
+    )
+    graph_fig = build_move_graph_figure(
+        graph=engine.graph_engine.graph,
+        moves=engine.state.moves,
+        cells=engine.state.cells,
+        highlight_cycle=highlight_cycle,
+    )
+    st.plotly_chart(graph_fig, key="move_constraint_graph")
+
+
 def _render_quantum_vs_classical_tab() -> None:
     """Clearly separate quantum operations from classical operations in the application."""
     st.subheader("Quantum vs. Classical Operation Separation")
@@ -868,7 +1713,7 @@ def _render_quantum_vs_classical_tab() -> None:
     with q_col:
         st.success(
             """
-### ⚛️ Quantum Operations (`qttt/quantum_engine.py`, Qiskit 2.x)
+### ⚛️ Quantum Operations (`quantum_tic_tac_toe/quantum_engine.py`, Qiskit 2.x)
 - **Circuit Preparation:** Initializes 9 board qubits (`cell[0..8]`) and up to 9 move ancillas (`move[0..8]`).
 - **Superposition:** Applies Hadamard gates (`H`) to active move ancillas.
 - **Entanglement / Coupling:** Applies Pauli-`X` and `CNOT` (`CX`) gates from ancillas onto target board qubits.
@@ -889,9 +1734,35 @@ def _render_quantum_vs_classical_tab() -> None:
         )
 
 
+def _render_history_tab(engine: GameEngine) -> None:
+    """Render chronological move and collapse timeline."""
+    st.subheader("Game History")
+    if not engine.state.history:
+        st.info("No moves played yet.")
+        return
+
+    for snap in engine.state.history:
+        move = snap.move
+        mark_str = format_move_subscript(move.player, move.move_id)
+        if move.is_classical_forced:
+            move_desc = f"Forced classical move on **Cell {move.cell_a}** (no ancilla)"
+        else:
+            move_desc = f"Cells **{move.cell_a} ↔ {move.cell_b}** (`anc[{move.ancilla_index}]`)"
+
+        collapse_badge = (
+            f" — 💥 **Collapsed** ({len(snap.collapse_event.assignments)} moves resolved)"
+            if snap.collapse_event is not None
+            else ""
+        )
+        st.markdown(
+            f"**Turn {snap.turn_number}:** Player **{move.player.value}** (`{mark_str}`) • "
+            f"{move_desc}{collapse_badge} • Status: `{snap.status_after.value}`"
+        )
+
+
 def _render_educational_tab() -> None:
     """Render concise educational explanations matching the implemented circuit."""
-    st.subheader("Interactive Quantum Computing Guide")
+    st.subheader("Quantum Guide")
     with st.expander("What is a qubit?", expanded=True):
         st.markdown(
             "A **qubit** is a two-level quantum bit whose state is a unit vector in $\\mathbb{C}^2$ spanned by "
@@ -935,89 +1806,35 @@ def _render_educational_tab() -> None:
         )
 
 
-def _render_analytics_tabs(engine: GameEngine) -> None:
-    """Render quantum visualizations, collapse logs, experiment dashboard, and history below board."""
-    (
-        tab_circuit,
-        tab_probs,
-        tab_collapse,
-        tab_exp,
-        tab_graph,
-        tab_sep,
-        tab_history,
-        tab_guide,
-    ) = st.tabs(
-        [
-            "🔌 Quantum Circuit",
-            "📊 Quantum State Probabilities",
-            "💥 Measurement & Collapse Log",
-            "🧪 Experiment Dashboard",
-            "🕸️ Move Graph",
-            "⚖️ Quantum vs Classical",
-            "📜 Game History",
-            "🎓 Quantum Guide",
-        ]
-    )
+def _render_active_analytics_panel(engine: GameEngine, active_view: str) -> None:
+    """Render the active analytics module inside the right column."""
+    view_handlers = {
+        "circuit": _render_circuit_tab,
+        "probabilities": _render_probabilities_tab,
+        "collapse": _render_collapse_tab,
+        "experiment": _render_experiment_tab,
+        "graph": _render_move_graph_tab,
+        "separation": lambda _eng: _render_quantum_vs_classical_tab(),
+        "history": _render_history_tab,
+        "guide": lambda _eng: _render_educational_tab(),
+    }
+    handler = view_handlers.get(active_view, _render_circuit_tab)
+    with st.container(**_ANALYTICS_CONTAINER_KWARGS):
+        handler(engine)
 
-    with tab_circuit:
-        _render_circuit_tab(engine)
 
-    with tab_probs:
-        _render_probabilities_tab(engine)
+def _render_game_screen(engine: GameEngine) -> None:
+    """Render the two-column cozy board-game layout."""
+    _render_game_header(engine)
+    left_col, right_col = st.columns([1.0, 1.25], gap="large")
 
-    with tab_collapse:
-        _render_collapse_tab(engine)
+    with left_col:
+        _render_board_column(engine)
 
-    with tab_exp:
-        _render_experiment_tab(engine)
-
-    latest_collapse = engine.state.history[-1].collapse_event if engine.state.history else None
-    highlight_cycle = (
-        latest_collapse.cascade_resolution.cycle_move_ids if latest_collapse is not None else None
-    )
-
-    with tab_graph:
-        st.caption(
-            "Nodes represent board cells (0–8) and edges represent quantum moves. "
-            "Solid lines are active superpositions; dotted gray lines are past collapsed moves; "
-            "red lines highlight the cycle from the latest collapse."
-        )
-        graph_fig = build_move_graph_figure(
-            graph=engine.graph_engine.graph,
-            moves=engine.state.moves,
-            cells=engine.state.cells,
-            highlight_cycle=highlight_cycle,
-        )
-        st.plotly_chart(graph_fig, key="move_constraint_graph")
-
-    with tab_sep:
-        _render_quantum_vs_classical_tab()
-
-    with tab_history:
-        st.subheader("Chronological Move & Collapse History")
-        if not engine.state.history:
-            st.info("No moves played yet.")
-        else:
-            for snap in engine.state.history:
-                move = snap.move
-                mark_str = format_move_subscript(move.player, move.move_id)
-                if move.is_classical_forced:
-                    move_desc = f"Forced classical move on **Cell {move.cell_a}** (no ancilla)"
-                else:
-                    move_desc = f"Cells **{move.cell_a} ↔ {move.cell_b}** (`anc[{move.ancilla_index}]`)"
-
-                collapse_badge = (
-                    f" — 💥 **Collapsed** ({len(snap.collapse_event.assignments)} moves resolved)"
-                    if snap.collapse_event is not None
-                    else ""
-                )
-                st.markdown(
-                    f"**Turn {snap.turn_number}:** Player **{move.player.value}** (`{mark_str}`) • "
-                    f"{move_desc}{collapse_badge} • Status: `{snap.status_after.value}`"
-                )
-
-    with tab_guide:
-        _render_educational_tab()
+    with right_col:
+        _render_move_controls(engine)
+        active_view = _render_navigation_menu()
+        _render_active_analytics_panel(engine, active_view)
 
 
 def main() -> None:
@@ -1027,11 +1844,10 @@ def main() -> None:
     engine = _get_engine()
 
     _render_sidebar(engine)
-    _render_header(engine)
-    _render_board_section(engine)
-
-    st.divider()
-    _render_analytics_tabs(engine)
+    if st.session_state.get("screen", "welcome") == "welcome":
+        _render_welcome_screen(engine)
+    else:
+        _render_game_screen(engine)
 
 
 if __name__ == "__main__":

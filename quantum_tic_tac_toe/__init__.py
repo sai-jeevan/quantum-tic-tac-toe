@@ -1,7 +1,7 @@
 """Core Quantum Tic-Tac-Toe package (Stage 1 modules)."""
 
-from qttt.graph_engine import CycleInfo, EntanglementGraphEngine
-from qttt.models import (
+from quantum_tic_tac_toe.graph_engine import CycleInfo, EntanglementGraphEngine
+from quantum_tic_tac_toe.models import (
     MAX_MOVES,
     NUM_CELLS,
     WIN_LINES,
@@ -21,7 +21,7 @@ from qttt.models import (
     TurnSnapshot,
     WinResult,
 )
-from qttt.quantum_engine import (
+from quantum_tic_tac_toe.quantum_engine import (
     QiskitCompatibilityReport,
     QuantumCircuitEngine,
     verify_qiskit_compatibility,

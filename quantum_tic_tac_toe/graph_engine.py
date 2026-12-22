@@ -4,7 +4,7 @@ Note: The NetworkX MultiGraph maintained here models classical move-incidence
 constraints (which cells share candidate moves) for cycle detection and
 deterministic cascade bookkeeping. It is NOT a physical representation of
 quantum entanglement; the physical quantum state lives in the Qiskit circuit
-statevector built by `qttt.quantum_engine`.
+statevector built by `quantum_tic_tac_toe.quantum_engine`.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import networkx as nx
 
-from qttt.models import (
+from quantum_tic_tac_toe.models import (
     NUM_CELLS,
     CascadeResolutionResult,
     InvalidMoveError,

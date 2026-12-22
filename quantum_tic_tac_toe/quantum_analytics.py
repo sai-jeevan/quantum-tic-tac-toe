@@ -10,7 +10,7 @@ from qiskit import QuantumCircuit
 from qiskit.primitives import StatevectorSampler
 from qiskit.quantum_info import Statevector
 
-from qttt.models import (
+from quantum_tic_tac_toe.models import (
     NUM_CELLS,
     CellState,
     CollapsedMark,
@@ -19,7 +19,7 @@ from qttt.models import (
     QuantumBackendError,
     QuantumMove,
 )
-from qttt.quantum_engine import QuantumCircuitEngine
+from quantum_tic_tac_toe.quantum_engine import QuantumCircuitEngine
 
 VALID_EXPERIMENT_SHOTS: tuple[int, ...] = (100, 500, 1000, 5000)
 

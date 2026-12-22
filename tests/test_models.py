@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from qttt.models import (
+from quantum_tic_tac_toe.models import (
     MAX_MOVES,
     NUM_CELLS,
     WIN_LINES,

@@ -12,8 +12,8 @@ import numpy as np
 import plotly.graph_objects as go
 from qiskit import QuantumCircuit
 
-from qttt.graph_engine import CycleInfo
-from qttt.models import (
+from quantum_tic_tac_toe.graph_engine import CycleInfo
+from quantum_tic_tac_toe.models import (
     NUM_CELLS,
     CellState,
     CollapseEvent,
@@ -22,7 +22,7 @@ from qttt.models import (
     Player,
     QuantumMove,
 )
-from qttt.quantum_analytics import (
+from quantum_tic_tac_toe.quantum_analytics import (
     ActiveMoveProbabilityBreakdown,
     BeforeAfterCollapseComparison,
     QuantumStateDistribution,
@@ -37,9 +37,62 @@ _GRID_POSITIONS: dict[int, tuple[float, float]] = {
 }
 
 _PLAYER_COLORS: dict[Player, str] = {
-    Player.X: "#2563EB",  # crisp blue
-    Player.O: "#EA580C",  # warm orange
+    Player.X: "#315B43",  # forest green
+    Player.O: "#B9684F",  # terracotta
 }
+
+_WARM_PAPER_BG = "#FFF9EF"
+_WARM_PLOT_BG = "#FBF3E6"
+_WARM_TEXT_COLOR = "#493C30"
+_WARM_SECONDARY_TEXT = "#8B7863"
+_WARM_GRID_COLOR = "rgba(139, 120, 99, 0.20)"
+
+
+def _apply_warm_plotly_theme(
+    fig: go.Figure,
+    *,
+    title: str | dict[str, object],
+    height: int,
+    margin: dict[str, int],
+    xaxis_title: str | None = None,
+    yaxis_title: str | None = None,
+    xaxis_extra: dict[str, object] | None = None,
+    yaxis_extra: dict[str, object] | None = None,
+    extra_layout: dict[str, object] | None = None,
+) -> go.Figure:
+    """Apply consistent warm cozy board-game styling to a Plotly figure."""
+    xaxis_cfg: dict[str, object] = {
+        "gridcolor": _WARM_GRID_COLOR,
+        "zerolinecolor": "rgba(139, 120, 99, 0.35)",
+    }
+    if xaxis_title is not None:
+        xaxis_cfg["title"] = xaxis_title
+    if xaxis_extra:
+        xaxis_cfg.update(xaxis_extra)
+
+    yaxis_cfg: dict[str, object] = {
+        "gridcolor": _WARM_GRID_COLOR,
+        "zerolinecolor": "rgba(139, 120, 99, 0.35)",
+    }
+    if yaxis_title is not None:
+        yaxis_cfg["title"] = yaxis_title
+    if yaxis_extra:
+        yaxis_cfg.update(yaxis_extra)
+
+    layout_kwargs: dict[str, object] = {
+        "title": title,
+        "xaxis": xaxis_cfg,
+        "yaxis": yaxis_cfg,
+        "plot_bgcolor": _WARM_PLOT_BG,
+        "paper_bgcolor": _WARM_PAPER_BG,
+        "font": {"color": _WARM_TEXT_COLOR},
+        "margin": margin,
+        "height": height,
+    }
+    if extra_layout:
+        layout_kwargs.update(extra_layout)
+    fig.update_layout(**layout_kwargs)
+    return fig
 
 
 @dataclass(frozen=True)
@@ -228,7 +281,7 @@ def build_move_graph_figure(
             xs, ys, mid_x, mid_y = _curved_edge_points(u, v, offset=offset)
 
             if is_highlighted:
-                color = "#DC2626"
+                color = "#B42318"
                 width = 4.5
                 dash = "solid" if is_active else "dashdot"
                 category = "Highlighted Cycle"
@@ -240,7 +293,7 @@ def build_move_graph_figure(
                 category = f"Active {move.player.value} Move"
                 status_text = "Active superposition constraint"
             else:
-                color = "#94A3B8"
+                color = "#A89782"
                 width = 1.6
                 dash = "dot"
                 category = "Collapsed Move (History)"
@@ -304,20 +357,20 @@ def build_move_graph_figure(
         if cell_obj is not None and cell_obj.collapsed_mark is not None:
             cm = cell_obj.collapsed_mark
             node_text.append(f"{idx}: {format_move_subscript(cm.player, cm.move_id)}")
-            node_fill.append("#DBEAFE" if cm.player is Player.X else "#FFEDD5")
-            border_color = "#DC2626" if idx in highlighted_cells else _PLAYER_COLORS[cm.player]
+            node_fill.append("#E4EFE7" if cm.player is Player.X else "#F7E8E1")
+            border_color = "#B42318" if idx in highlighted_cells else _PLAYER_COLORS[cm.player]
             node_hover.append(f"Cell {idx}: Collapsed to {cm.player.value} (Move #{cm.move_id})")
         elif cell_obj is not None and cell_obj.spooky_marks:
             spooky = ", ".join(format_move_subscript(m.player, m.move_id) for m in cell_obj.spooky_marks)
             node_text.append(f"{idx}: {spooky}")
-            node_fill.append("#ECFEFF")
-            border_color = "#DC2626" if idx in highlighted_cells else "#0891B2"
+            node_fill.append("#EDE8F6")
+            border_color = "#B42318" if idx in highlighted_cells else "#7C6BA8"
             node_hover.append(f"Cell {idx}: Active spooky marks ({spooky})")
         else:
             deg = graph.degree(idx)
             node_text.append(f"Cell {idx}")
-            node_fill.append("#F8FAFC" if deg == 0 else "#ECFEFF")
-            border_color = "#DC2626" if idx in highlighted_cells else ("#0891B2" if deg > 0 else "#64748B")
+            node_fill.append("#FFF9EF" if deg == 0 else "#EDE8F6")
+            border_color = "#B42318" if idx in highlighted_cells else ("#7C6BA8" if deg > 0 else "#D6C1A2")
             node_hover.append(f"Cell {idx}: {'Active (' + str(deg) + ' edge(s))' if deg else 'Empty'}")
 
         node_line_colors.append(border_color)
@@ -335,7 +388,7 @@ def build_move_graph_figure(
             },
             text=node_text,
             textposition="middle center",
-            textfont={"size": 11, "color": "#0F172A"},
+            textfont={"size": 11, "color": _WARM_TEXT_COLOR},
             hoverinfo="text",
             hovertext=node_hover,
             name="Board Cells (0–8)",
@@ -351,7 +404,7 @@ def build_move_graph_figure(
             "x": 0.5,
             "y": -0.1,
             "showarrow": False,
-            "font": {"size": 11, "color": "#475569"},
+            "font": {"size": 11, "color": _WARM_SECONDARY_TEXT},
         }
     ]
     if not quantum_moves:
@@ -363,26 +416,26 @@ def build_move_graph_figure(
                 "x": 0.5,
                 "y": 1.04,
                 "showarrow": False,
-                "font": {"size": 12, "color": "#64748B"},
+                "font": {"size": 12, "color": _WARM_SECONDARY_TEXT},
             }
         )
 
-    fig.update_layout(
+    return _apply_warm_plotly_theme(
+        fig,
         title={
             "text": "Move-Constraint Graph (Classical Topology)",
             "x": 0.5,
             "xanchor": "center",
         },
-        xaxis={"visible": False, "range": [-0.55, 2.55], "fixedrange": True},
-        yaxis={"visible": False, "range": [-0.55, 2.55], "scaleanchor": "x", "fixedrange": True},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
-        margin={"l": 20, "r": 20, "t": 52, "b": 48},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.01, "x": 0.0},
-        annotations=annotations,
         height=430,
+        margin={"l": 20, "r": 20, "t": 52, "b": 48},
+        xaxis_extra={"visible": False, "range": [-0.55, 2.55], "fixedrange": True},
+        yaxis_extra={"visible": False, "range": [-0.55, 2.55], "scaleanchor": "x", "fixedrange": True},
+        extra_layout={
+            "legend": {"orientation": "h", "yanchor": "bottom", "y": 1.01, "x": 0.0},
+            "annotations": annotations,
+        },
     )
-    return fig
 
 
 def build_circuit_figure(
@@ -422,8 +475,9 @@ def build_circuit_figure(
         fig = circuit.draw(output="mpl", fold=fold, style="iqp")
         if not isinstance(fig, matplotlib.figure.Figure):
             raise TypeError(f"Expected Matplotlib Figure from circuit.draw, got {type(fig).__name__}.")
+        fig.patch.set_facecolor(_WARM_PAPER_BG)
         if title:
-            fig.suptitle(title, fontsize=11, fontweight="bold")
+            fig.suptitle(title, fontsize=11, fontweight="bold", color=_WARM_TEXT_COLOR)
         return CircuitRenderResult(figure=fig, used_mpl_drawer=True)
     except Exception as exc:
         # Graceful fallback (e.g., MissingOptionalLibraryError when pylatexenc is absent)
@@ -594,11 +648,12 @@ def _curved_edge_points(
 
 def _make_message_figure(title: str, message: str) -> matplotlib.figure.Figure:
     """Create a clean Matplotlib Figure displaying a centered informational message."""
-    fig = matplotlib.figure.Figure(figsize=(7.5, 2.6), dpi=110)
+    fig = matplotlib.figure.Figure(figsize=(7.5, 2.6), dpi=110, facecolor=_WARM_PAPER_BG)
     ax = fig.add_subplot(111)
+    ax.set_facecolor(_WARM_PAPER_BG)
     ax.axis("off")
-    ax.set_title(title, fontsize=11, fontweight="bold")
-    ax.text(0.5, 0.5, message, ha="center", va="center", fontsize=10, color="#475569")
+    ax.set_title(title, fontsize=11, fontweight="bold", color="#315B43")
+    ax.text(0.5, 0.5, message, ha="center", va="center", fontsize=10, color=_WARM_SECONDARY_TEXT)
     fig.tight_layout()
     return fig
 
@@ -610,10 +665,11 @@ def _make_text_circuit_figure(title: str, text_diagram: str) -> matplotlib.figur
     width = max(7.5, min(16.0, max_cols * 0.11 + 1.0))
     height = max(2.8, min(12.0, len(lines) * 0.28 + 1.0))
 
-    fig = matplotlib.figure.Figure(figsize=(width, height), dpi=110)
+    fig = matplotlib.figure.Figure(figsize=(width, height), dpi=110, facecolor=_WARM_PAPER_BG)
     ax = fig.add_subplot(111)
+    ax.set_facecolor(_WARM_PAPER_BG)
     ax.axis("off")
-    ax.set_title(title, fontsize=11, fontweight="bold")
+    ax.set_title(title, fontsize=11, fontweight="bold", color="#315B43")
     ax.text(
         0.02,
         0.95,
@@ -622,7 +678,7 @@ def _make_text_circuit_figure(title: str, text_diagram: str) -> matplotlib.figur
         va="top",
         family="monospace",
         fontsize=8.5,
-        color="#0F172A",
+        color=_WARM_TEXT_COLOR,
         transform=ax.transAxes,
     )
     fig.tight_layout()
@@ -639,23 +695,27 @@ def build_state_probability_chart(
 
     fig = go.Figure()
     if distribution is None:
-        fig.update_layout(
+        return _apply_warm_plotly_theme(
+            fig,
             title="Quantum State Probabilities",
-            annotations=[
-                {
-                    "text": "Quantum circuit not initialized.",
-                    "xref": "paper",
-                    "yref": "paper",
-                    "x": 0.5,
-                    "y": 0.5,
-                    "showarrow": False,
-                }
-            ],
-            xaxis={"visible": False},
-            yaxis={"visible": False},
             height=340,
+            margin={"l": 20, "r": 20, "t": 50, "b": 20},
+            xaxis_extra={"visible": False},
+            yaxis_extra={"visible": False},
+            extra_layout={
+                "annotations": [
+                    {
+                        "text": "Quantum circuit not initialized.",
+                        "xref": "paper",
+                        "yref": "paper",
+                        "x": 0.5,
+                        "y": 0.5,
+                        "showarrow": False,
+                        "font": {"color": _WARM_SECONDARY_TEXT},
+                    }
+                ]
+            },
         )
-        return fig
 
     if not isinstance(distribution, QuantumStateDistribution):
         raise ValueError(f"Expected QuantumStateDistribution or None, got {type(distribution).__name__}.")
@@ -688,50 +748,52 @@ def build_state_probability_chart(
             y=probs,
             text=[f"{p:.3f}" for p in probs],
             textposition="outside",
-            marker_color="#2563EB",
+            marker_color="#315B43",
             hoverinfo="text",
             hovertext=hover_texts,
             name="Basis State Probability",
         )
     )
 
-    fig.update_layout(
+    return _apply_warm_plotly_theme(
+        fig,
         title=(
             f"Statevector Basis Probabilities (Top {len(entries)} of {distribution.nonzero_basis_count} non-zero) "
             f"• ∑|αᵢ|² = {distribution.normalization_sum:.6f}"
         ),
         xaxis_title="Board |1⟩ Cells | Move Ancilla Bits",
         yaxis_title="Probability |α|²",
-        yaxis={"range": [0, max(1.08, max(probs, default=1.0) * 1.18)]},
+        yaxis_extra={"range": [0, max(1.08, max(probs, default=1.0) * 1.18)]},
         margin={"l": 45, "r": 20, "t": 55, "b": 85},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
         height=370,
     )
-    return fig
 
 
 def build_cell_occupancy_chart(distribution: QuantumStateDistribution | None) -> go.Figure:
     """Plot marginal occupancy probability P(cell[i] = |1⟩) across cells 0..8."""
     fig = go.Figure()
     if distribution is None:
-        fig.update_layout(
+        return _apply_warm_plotly_theme(
+            fig,
             title="Board Qubit Occupancy Probabilities",
-            annotations=[
-                {
-                    "text": "Quantum circuit not initialized.",
-                    "xref": "paper",
-                    "yref": "paper",
-                    "x": 0.5,
-                    "y": 0.5,
-                    "showarrow": False,
-                }
-            ],
-            xaxis={"visible": False},
-            yaxis={"visible": False},
             height=300,
+            margin={"l": 20, "r": 20, "t": 50, "b": 20},
+            xaxis_extra={"visible": False},
+            yaxis_extra={"visible": False},
+            extra_layout={
+                "annotations": [
+                    {
+                        "text": "Quantum circuit not initialized.",
+                        "xref": "paper",
+                        "yref": "paper",
+                        "x": 0.5,
+                        "y": 0.5,
+                        "showarrow": False,
+                        "font": {"color": _WARM_SECONDARY_TEXT},
+                    }
+                ]
+            },
         )
-        return fig
 
     if not isinstance(distribution, QuantumStateDistribution):
         raise ValueError(f"Expected QuantumStateDistribution or None, got {type(distribution).__name__}.")
@@ -745,21 +807,19 @@ def build_cell_occupancy_chart(distribution: QuantumStateDistribution | None) ->
             y=probs,
             text=[f"{p:.2f}" for p in probs],
             textposition="outside",
-            marker_color="#0891B2",
+            marker_color="#B9684F",
             name="P(cell = |1⟩)",
         )
     )
-    fig.update_layout(
+    return _apply_warm_plotly_theme(
+        fig,
         title="Board Qubit Marginal Probabilities P(cell[i] = |1⟩)",
         xaxis_title="Board Register Qubit",
         yaxis_title="Marginal Probability",
-        yaxis={"range": [0, 1.15]},
+        yaxis_extra={"range": [0, 1.15]},
         margin={"l": 45, "r": 20, "t": 50, "b": 45},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
         height=310,
     )
-    return fig
 
 
 def build_move_assignment_chart(breakdown: ActiveMoveProbabilityBreakdown) -> go.Figure:
@@ -785,7 +845,7 @@ def build_move_assignment_chart(breakdown: ActiveMoveProbabilityBreakdown) -> go
         breakdown.board_pair_probs["00"],
         breakdown.board_pair_probs["11"],
     ]
-    colors = ["#2563EB", "#2563EB", "#0891B2", "#0891B2", "#EA580C", "#EA580C"]
+    colors = ["#315B43", "#B9684F", "#4D7C5F", "#C8826B", "#7C6BA8", "#7C6BA8"]
 
     note = (
         "Overlapping moves introduce mod-2 board parity correlations (00 / 11 non-zero)."
@@ -804,27 +864,27 @@ def build_move_assignment_chart(breakdown: ActiveMoveProbabilityBreakdown) -> go
             )
         ]
     )
-    fig.update_layout(
+    return _apply_warm_plotly_theme(
+        fig,
         title=f"Move #{breakdown.move_id} (anc[{breakdown.ancilla_index}]): Derived Marginals",
         yaxis_title="Probability",
-        yaxis={"range": [0, 1.15]},
-        annotations=[
-            {
-                "text": note,
-                "xref": "paper",
-                "yref": "paper",
-                "x": 0.5,
-                "y": -0.24,
-                "showarrow": False,
-                "font": {"size": 11, "color": "#475569"},
-            }
-        ],
+        yaxis_extra={"range": [0, 1.15]},
         margin={"l": 45, "r": 20, "t": 50, "b": 80},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
         height=340,
+        extra_layout={
+            "annotations": [
+                {
+                    "text": note,
+                    "xref": "paper",
+                    "yref": "paper",
+                    "x": 0.5,
+                    "y": -0.24,
+                    "showarrow": False,
+                    "font": {"size": 11, "color": _WARM_SECONDARY_TEXT},
+                }
+            ]
+        },
     )
-    return fig
 
 
 def build_before_after_trigger_chart(comparison: BeforeAfterCollapseComparison) -> go.Figure:
@@ -849,7 +909,7 @@ def build_before_after_trigger_chart(comparison: BeforeAfterCollapseComparison) 
                 y=pre_probs,
                 text=[f"{p:.3f}" for p in pre_probs],
                 textposition="outside",
-                marker_color="#2563EB",
+                marker_color="#315B43",
             ),
             go.Bar(
                 name="After 1-Shot Sample (shots=1)",
@@ -857,25 +917,25 @@ def build_before_after_trigger_chart(comparison: BeforeAfterCollapseComparison) 
                 y=shot_indicator,
                 text=[f"{s:.0f}" for s in shot_indicator],
                 textposition="outside",
-                marker_color="#16A34A",
+                marker_color="#B9684F",
             ),
         ]
     )
-    fig.update_layout(
-        barmode="group",
+    return _apply_warm_plotly_theme(
+        fig,
         title=(
             f"Trigger Move #{comparison.trigger_move_id} (move[{comparison.ancilla_index}]): "
             "Before vs. 1-Shot Measurement"
         ),
         yaxis_title="Probability / Shot Outcome",
-        yaxis={"range": [0, 1.18]},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        yaxis_extra={"range": [0, 1.18]},
         margin={"l": 45, "r": 20, "t": 72, "b": 45},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
         height=320,
+        extra_layout={
+            "barmode": "group",
+            "legend": {"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        },
     )
-    return fig
 
 
 def build_experiment_counts_chart(result: SamplingExperimentResult) -> go.Figure:
@@ -893,20 +953,18 @@ def build_experiment_counts_chart(result: SamplingExperimentResult) -> go.Figure
                 y=counts,
                 text=[str(c) for c in counts],
                 textposition="outside",
-                marker_color=["#2563EB", "#EA580C"],
+                marker_color=["#315B43", "#B9684F"],
             )
         ]
     )
-    fig.update_layout(
+    return _apply_warm_plotly_theme(
+        fig,
         title=f"Measured Outcome Counts (Move #{result.move_id}, {result.shots} shots)",
         yaxis_title="Shot Count",
-        yaxis={"range": [0, max(counts, default=1) * 1.18]},
+        yaxis_extra={"range": [0, max(counts, default=1) * 1.18]},
         margin={"l": 45, "r": 20, "t": 50, "b": 45},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
         height=320,
     )
-    return fig
 
 
 def build_experiment_comparison_chart(result: SamplingExperimentResult) -> go.Figure:
@@ -926,7 +984,7 @@ def build_experiment_comparison_chart(result: SamplingExperimentResult) -> go.Fi
                 y=theo,
                 text=[f"{v:.4f}" for v in theo],
                 textposition="outside",
-                marker_color="#2563EB",
+                marker_color="#315B43",
             ),
             go.Bar(
                 name=f"Empirical ({result.shots} shots)",
@@ -934,27 +992,28 @@ def build_experiment_comparison_chart(result: SamplingExperimentResult) -> go.Fi
                 y=emp,
                 text=[f"{v:.4f}" for v in emp],
                 textposition="outside",
-                marker_color="#0891B2",
+                marker_color="#B9684F",
                 error_y={
                     "type": "constant",
                     "value": result.standard_error,
                     "visible": True,
+                    "color": _WARM_TEXT_COLOR,
                 },
             ),
         ]
     )
-    fig.update_layout(
-        barmode="group",
+    return _apply_warm_plotly_theme(
+        fig,
         title=(
             f"Theoretical vs. Empirical Probabilities "
             f"(Max |Δp| = {result.max_absolute_error:.4f}, 1σ = {result.standard_error:.4f})"
         ),
         yaxis_title="Probability",
-        yaxis={"range": [0, 1.18]},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        yaxis_extra={"range": [0, 1.18]},
         margin={"l": 45, "r": 20, "t": 72, "b": 45},
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
         height=330,
+        extra_layout={
+            "barmode": "group",
+            "legend": {"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        },
     )
-    return fig

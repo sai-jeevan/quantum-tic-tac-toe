@@ -9,9 +9,9 @@ import plotly.graph_objects as go
 import pytest
 from qiskit import QuantumCircuit
 
-from qttt.game_engine import GameEngine
-from qttt.graph_engine import EntanglementGraphEngine
-from qttt.models import (
+from quantum_tic_tac_toe.game_engine import GameEngine
+from quantum_tic_tac_toe.graph_engine import EntanglementGraphEngine
+from quantum_tic_tac_toe.models import (
     NUM_CELLS,
     CellState,
     CollapsedMark,
@@ -22,13 +22,13 @@ from qttt.models import (
     SpookyMark,
     WinResult,
 )
-from qttt.quantum_analytics import (
+from quantum_tic_tac_toe.quantum_analytics import (
     build_before_after_collapse_comparison,
     compute_active_move_breakdown,
     extract_state_distribution,
     run_sampling_experiment,
 )
-from qttt.visualization import (
+from quantum_tic_tac_toe.visualization import (
     build_before_after_trigger_chart,
     build_board_representation,
     build_cell_occupancy_chart,

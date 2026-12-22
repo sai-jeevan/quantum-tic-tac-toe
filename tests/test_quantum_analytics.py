@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 from qiskit import QuantumCircuit
 
-from qttt.game_engine import GameEngine
-from qttt.models import NUM_CELLS, Player, QuantumMove
-from qttt.quantum_analytics import (
+from quantum_tic_tac_toe.game_engine import GameEngine
+from quantum_tic_tac_toe.models import NUM_CELLS, Player, QuantumMove
+from quantum_tic_tac_toe.quantum_analytics import (
     VALID_EXPERIMENT_SHOTS,
     build_before_after_collapse_comparison,
     compute_active_move_breakdown,
