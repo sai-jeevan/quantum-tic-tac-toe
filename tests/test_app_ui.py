@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
+
+from quantum_tic_tac_toe.game_engine import GameEngine
+from quantum_tic_tac_toe.models import GameStatus, InvalidMoveError, Player
 
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
 
@@ -35,6 +41,17 @@ def _tile_state_css_text(at: AppTest) -> str:
 
 def _all_markdown_text(at: AppTest) -> str:
     return "\n".join(md.value for md in at.markdown)
+
+
+def _extract_board_svg(at: AppTest) -> str:
+    """Decode the base64 SVG data URI attached to `.st-key-qttt_board`."""
+    pattern = re.compile(r'data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)')
+    for md in at.markdown:
+        if ".st-key-qttt_board" in md.value:
+            match = pattern.search(md.value)
+            if match:
+                return base64.b64decode(match.group(1)).decode("utf-8")
+    raise AssertionError("Board SVG background overlay was not found in Streamlit markdown output.")
 
 
 def _assert_three_by_three_board_structure(at: AppTest) -> int:
@@ -120,6 +137,19 @@ def test_welcome_screen_renders_on_launch_and_enter_game_opens_board() -> None:
         assert "Available" in btn.label
 
     game_md = _all_markdown_text(at)
+    assert "qttt-header-banner" in game_md
+    assert "padding-top: 4.5rem !important;" in game_md
+    assert "margin: 0.25rem 0 0.65rem 0;" in game_md
+    assert "Quantum Tic-Tac-Toe" in game_md
+    assert "Two players | 3×3 board | Qiskit StatevectorSampler &amp; NetworkX cycles" in game_md
+    assert "Player X&#x27;s Turn" in game_md or "Player X's Turn" in game_md
+    assert "qttt-board-legend" in game_md
+    assert "Active Entanglement" in game_md
+    assert "Collapsed Move" in game_md
+    assert "Winning Line" in game_md
+    initial_svg = _extract_board_svg(at)
+    ET.fromstring(initial_svg)
+    assert "data-kind=" not in initial_svg
     assert "Slot 1: Empty" in game_md
     assert "Slot 2: Empty" in game_md
     assert "Select 2 uncollapsed cells on the board." in game_md
@@ -222,6 +252,14 @@ def test_board_stability_slots_distinct_selection_collapse_and_restart() -> None
     assert "Quantum" in _find_button(at, "cell_btn_4").label
     css_move1 = _tile_state_css_text(at)
     assert "#EDE8F6" in css_move1  # soft lavender active quantum accent
+    svg_move1 = _extract_board_svg(at)
+    ET.fromstring(svg_move1)
+    assert 'data-kind="active_entanglement"' in svg_move1
+    assert 'data-move-ids="1"' in svg_move1
+    assert 'data-source="active_superposition"' in svg_move1
+    assert 'stroke="#7E97AD"' in svg_move1
+    assert 'stroke-dasharray="7 5"' in svg_move1
+    assert 'data-kind="resolved_collapsed"' not in svg_move1
 
     # Submit Move #2 on (0, 4) -> forms 2-cycle and collapses one cell to X and one to O
     _find_button(at, "cell_btn_0").click().run()
@@ -245,6 +283,13 @@ def test_board_stability_slots_distinct_selection_collapse_and_restart() -> None
     assert "#B9684F" in collapsed_css
     assert _find_button(at, "cell_btn_0").disabled
     assert _find_button(at, "cell_btn_4").disabled
+    svg_collapsed = _extract_board_svg(at)
+    ET.fromstring(svg_collapsed)
+    assert 'data-kind="active_entanglement"' not in svg_collapsed
+    assert 'data-kind="resolved_collapsed"' in svg_collapsed
+    assert 'data-source="quantum_measurement"' in svg_collapsed
+    assert 'data-source="classical_bfs_cascade"' in svg_collapsed
+    assert 'stroke="#493C30"' in svg_collapsed
 
     # Restart cleanly resets engine and restores empty warm-cream board
     _find_button(at, "sidebar_restart_btn", sidebar=True).click().run()
@@ -254,6 +299,9 @@ def test_board_stability_slots_distinct_selection_collapse_and_restart() -> None
     assert len(at.session_state["engine"].state.history) == 0
     assert at.session_state["engine"].state.collapsed_cells == set()
     assert _tile_state_css_text(at) == ""
+    svg_restarted = _extract_board_svg(at)
+    ET.fromstring(svg_restarted)
+    assert "data-kind=" not in svg_restarted
     for idx in range(9):
         reset_btn = _find_button(at, f"cell_btn_{idx}")
         assert not reset_btn.disabled
@@ -316,3 +364,81 @@ def test_navigation_cards_welcome_return_and_experiment_preserve_game_state() ->
     assert list(at.session_state["selected_cells"]) == expected_selected
     assert "Quantum" in _find_button(at, "cell_btn_1").label
     assert "1st • #2" in _find_button(at, "cell_btn_2").label
+
+
+def test_board_partial_collapse_active_and_bfs_overlay_sync() -> None:
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    _find_button(at, "enter_game_btn").click().run()
+
+    for cell_a, cell_b in ((0, 1), (6, 8), (1, 2), (2, 0)):
+        _find_button(at, f"cell_btn_{cell_a}").click().run()
+        _find_button(at, f"cell_btn_{cell_b}").click().run()
+        _find_button(at, "submit_quantum_btn").click().run()
+        _assert_no_app_exceptions(at)
+
+    engine = at.session_state["engine"]
+    assert engine.state.active_move_ids == {2}
+    assert engine.state.collapsed_cells == {0, 1, 2}
+
+    svg = _extract_board_svg(at)
+    ET.fromstring(svg)
+    assert 'data-kind="active_entanglement"' in svg
+    assert 'data-move-ids="2"' in svg
+    assert 'data-kind="resolved_collapsed"' in svg
+    assert 'data-source="quantum_measurement"' in svg
+    assert 'data-source="classical_bfs_cascade"' in svg
+    assert 'data-kind="winning_line"' not in svg
+
+
+def test_board_winning_line_overlay_and_restart_in_ui() -> None:
+    winning_moves = [(0, 3), (0, 3), (1, 4), (1, 4), (2, 5), (2, 5)]
+    win_seed: int | None = None
+    for seed in range(128):
+        probe = GameEngine(sampler_seed=seed, verify_quantum_backend=False)
+        try:
+            for cell_a, cell_b in winning_moves:
+                if probe.state.is_game_over:
+                    break
+                probe.play_quantum_move(cell_a, cell_b)
+        except InvalidMoveError:
+            continue
+        if (
+            probe.state.win_result.status is GameStatus.X_WIN
+            and (0, 1, 2) in probe.state.win_result.winning_lines.get(Player.X, ())
+        ):
+            win_seed = seed
+            break
+    assert win_seed is not None
+
+    at = AppTest.from_file(APP_PATH, default_timeout=30).run()
+    _find_button(at, "enter_game_btn").click().run()
+
+    at.sidebar.checkbox(key="use_fixed_seed").check().run()
+    at.sidebar.number_input(key="fixed_seed_input").set_value(win_seed).run()
+    _find_button(at, "sidebar_restart_btn", sidebar=True).click().run()
+    _assert_no_app_exceptions(at)
+
+    for cell_a, cell_b in winning_moves:
+        _find_button(at, f"cell_btn_{cell_a}").click().run()
+        _find_button(at, f"cell_btn_{cell_b}").click().run()
+        _find_button(at, "submit_quantum_btn").click().run()
+        _assert_no_app_exceptions(at)
+
+    engine = at.session_state["engine"]
+    assert engine.state.win_result.status is GameStatus.X_WIN
+    assert (0, 1, 2) in engine.state.win_result.winning_lines[Player.X]
+
+    svg_win = _extract_board_svg(at)
+    root = ET.fromstring(svg_win)
+    groups = [elem.attrib.get("id") for elem in root]
+    assert groups[-1] == "qttt-winning-connections"
+    assert 'data-kind="winning_line"' in svg_win
+    assert 'stroke="#315B43"' in svg_win
+    assert 'data-kind="resolved_collapsed"' in svg_win
+
+    # Clicking main restart at game over clears winning & collapsed connections cleanly
+    _find_button(at, "main_restart_btn").click().run()
+    _assert_no_app_exceptions(at)
+    svg_reset = _extract_board_svg(at)
+    ET.fromstring(svg_reset)
+    assert "data-kind=" not in svg_reset

@@ -32,7 +32,9 @@ from quantum_tic_tac_toe.quantum_analytics import (
 from quantum_tic_tac_toe.visualization import (
     CellDisplayInfo,
     build_before_after_trigger_chart,
+    build_board_connections,
     build_board_representation,
+    build_board_svg_markup,
     build_cell_occupancy_chart,
     build_circuit_figure,
     build_circuit_register_summary,
@@ -42,8 +44,10 @@ from quantum_tic_tac_toe.visualization import (
     build_move_assignment_chart,
     build_move_graph_figure,
     build_state_probability_chart,
+    encode_svg_data_uri,
     format_collapse_history,
     format_move_subscript,
+    resolve_tile_palette,
 )
 
 st.set_page_config(
@@ -76,7 +80,7 @@ _CUSTOM_CSS = """
 }
 
 div[data-testid="stMainBlockContainer"] {
-    padding-top: 1.25rem !important;
+    padding-top: 4.5rem !important;
     padding-bottom: 2rem !important;
     max-width: 1240px !important;
     margin: 0 auto !important;
@@ -417,6 +421,9 @@ section[data-testid="stSidebar"] h3 {
     .qttt-preview-grid {
         width: min(100%, 270px);
     }
+    .qttt-header-banner {
+        padding: 12px 14px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -442,25 +449,34 @@ section[data-testid="stSidebar"] h3 {
     border: 1.5px solid #D6C1A2;
     border-radius: 16px;
     padding: 12px 18px;
-    margin-bottom: 0.65rem;
+    margin: 0.25rem 0 0.65rem 0;
+    width: 100%;
+    box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 10px 14px;
     box-shadow: 0 4px 14px rgba(73, 60, 48, 0.05);
+}
+
+.qttt-header-text {
+    flex: 1 1 240px;
+    min-width: 0;
 }
 
 .qttt-header-title {
     font-family: 'Fraunces', Georgia, serif;
     font-size: 1.55rem;
     font-weight: 700;
+    line-height: 1.2;
     color: #493C30;
     margin: 0;
 }
 
 .qttt-header-sub {
     font-size: 0.86rem;
+    line-height: 1.4;
     color: #8B7863;
     margin-top: 2px;
 }
@@ -469,6 +485,8 @@ section[data-testid="stSidebar"] h3 {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    flex-shrink: 0;
+    white-space: nowrap;
     padding: 6px 14px;
     border-radius: 999px;
     font-size: 0.82rem;
@@ -838,17 +856,17 @@ div[data-testid="stLayoutWrapper"]:has(> .st-key-qttt_board) > .st-key-qttt_boar
 }
 
 :where(.st-key-qttt_board div[data-testid="stButton"]) > button {
-    background-color: #FFF9EF !important;
+    background-color: transparent !important;
     color: #493C30 !important;
 }
 
 .st-key-qttt_board div[data-testid="stButton"] > button:hover:not(:disabled):not([kind="primary"]) {
-    background-color: #F4E9D8 !important;
+    background-color: rgba(244, 233, 216, 0.36) !important;
     box-shadow: inset 0 0 0 2px #B9684F !important;
 }
 
 .st-key-qttt_board div[data-testid="stButton"] > button[kind="primary"] {
-    background-color: #E4F2E8 !important;
+    background-color: transparent !important;
     color: #244231 !important;
     box-shadow: inset 0 0 0 3px #315B43 !important;
 }
@@ -879,6 +897,7 @@ div[data-testid="stLayoutWrapper"]:has(> .st-key-qttt_board) > .st-key-qttt_boar
     line-height: 1.25 !important;
     font-size: 0.76rem !important;
     color: inherit !important;
+    text-shadow: 0 0 6px rgba(255, 249, 239, 0.94), 0 0 2px rgba(255, 249, 239, 0.98);
     white-space: normal !important;
     overflow-wrap: break-word !important;
     word-break: normal !important;
@@ -901,6 +920,51 @@ div[data-testid="stLayoutWrapper"]:has(> .st-key-qttt_board) > .st-key-qttt_boar
     font-size: 0.90rem !important;
     font-weight: 700 !important;
     line-height: 1.2 !important;
+}
+
+.qttt-board-legend {
+    width: min(100%, 420px);
+    margin: 0 auto 0.55rem auto;
+    padding: 8px 12px;
+    box-sizing: border-box;
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 14px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #6E5E4E;
+}
+
+.qttt-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.qttt-swatch {
+    display: inline-block;
+    width: 22px;
+    height: 0;
+    border-radius: 999px;
+}
+
+.qttt-swatch-active {
+    border-top: 2.5px dashed #7E97AD;
+}
+
+.qttt-swatch-resolved {
+    border-top: 2.5px solid #493C30;
+    opacity: 0.75;
+}
+
+.qttt-swatch-win {
+    border-top: 4px solid #315B43;
+    box-shadow: 0 0 0 2px rgba(207, 227, 212, 0.9);
 }
 </style>
 """
@@ -1198,6 +1262,21 @@ def _format_tile_label(
     return f"#{cell_info.index}  \n**Available**"
 
 
+def _build_board_overlay_css(svg_data_uri: str) -> str:
+    """Attach the SVG tile-fill and move/win connection overlay to the 3x3 board."""
+    return (
+        "<style>\n"
+        ".st-key-qttt_board {\n"
+        "    background-color: #FFF9EF !important;\n"
+        f'    background-image: url("{svg_data_uri}") !important;\n'
+        "    background-size: 100% 100% !important;\n"
+        "    background-position: center !important;\n"
+        "    background-repeat: no-repeat !important;\n"
+        "}\n"
+        "</style>"
+    )
+
+
 def _build_tile_state_css(
     board_info: list[CellDisplayInfo],
     selected_cells: list[int],
@@ -1205,60 +1284,30 @@ def _build_tile_state_css(
     """Generate per-cell tile CSS for empty, 1st/2nd selected, lavender quantum, X/O, and win states."""
     rules: list[str] = []
     for cell_info in board_info:
+        if (
+            not cell_info.in_winning_line
+            and not cell_info.is_collapsed
+            and not cell_info.is_selected
+            and cell_info.status != "spooky"
+        ):
+            continue
+
         selector = f".st-key-qttt_board .st-key-cell_btn_{cell_info.index} button"
         mark_selector = f"{selector} p strong"
-        if cell_info.in_winning_line:
+        palette = resolve_tile_palette(cell_info, selected_cells)
+        rules.append(
+            f"{selector} {{ --qttt-tile-bg: {palette['bg']}; background-color: transparent !important; "
+            f"color: {palette['fg']} !important; box-shadow: {palette['box_shadow']} !important; }}"
+        )
+        if cell_info.in_winning_line or cell_info.is_collapsed:
             rules.append(
-                f"{selector} {{ background-color: #CFE3D4 !important; color: #234633 !important; "
-                "box-shadow: inset 0 0 0 3px #315B43 !important; }"
-            )
-            rules.append(
-                f"{mark_selector} {{ color: #234633 !important; font-size: 2.05rem !important; "
+                f"{mark_selector} {{ color: {palette['mark_color']} !important; font-size: 2.05rem !important; "
                 "font-weight: 800 !important; line-height: 1.05 !important; margin-top: 6px !important; "
                 "margin-bottom: 4px !important; }}"
             )
-        elif cell_info.is_collapsed:
-            if cell_info.owner is Player.X:
-                rules.append(
-                    f"{selector} {{ background-color: #EAF2EC !important; color: #315B43 !important; "
-                    "box-shadow: inset 0 0 0 1px rgba(49, 91, 67, 0.30) !important; }"
-                )
-                mark_color = "#315B43"
-            else:
-                rules.append(
-                    f"{selector} {{ background-color: #F8EBE5 !important; color: #B9684F !important; "
-                    "box-shadow: inset 0 0 0 1px rgba(185, 104, 79, 0.32) !important; }"
-                )
-                mark_color = "#B9684F"
-            rules.append(
-                f"{mark_selector} {{ color: {mark_color} !important; font-size: 2.05rem !important; "
-                "font-weight: 800 !important; line-height: 1.05 !important; margin-top: 6px !important; "
-                "margin-bottom: 4px !important; }}"
-            )
-        elif cell_info.is_selected:
-            order = selected_cells.index(cell_info.index) + 1 if cell_info.index in selected_cells else 1
-            if order == 1:
-                rules.append(
-                    f"{selector} {{ background-color: #E4F2E8 !important; color: #244231 !important; "
-                    "box-shadow: inset 0 0 0 3px #315B43 !important; }"
-                )
-            else:
-                rules.append(
-                    f"{selector} {{ background-color: #D2E8DA !important; color: #1E3A2A !important; "
-                    "box-shadow: inset 0 0 0 3px #1F4531, inset 0 0 0 6px #D6C1A2 !important; }"
-                )
-            if cell_info.status == "spooky":
-                rules.append(
-                    f"{mark_selector} {{ color: #4A3A70 !important; font-size: 0.90rem !important; "
-                    "margin-top: 10px !important; margin-bottom: 4px !important; }}"
-                )
         elif cell_info.status == "spooky":
             rules.append(
-                f"{selector} {{ background-color: #EDE8F6 !important; color: #5E4B8B !important; "
-                "box-shadow: inset 0 0 0 1.5px #B7A6D8 !important; }"
-            )
-            rules.append(
-                f"{mark_selector} {{ color: #5E4B8B !important; font-size: 0.90rem !important; "
+                f"{mark_selector} {{ color: {palette['mark_color']} !important; font-size: 0.90rem !important; "
                 "margin-top: 10px !important; margin-bottom: 4px !important; }}"
             )
     return "<style>\n" + "\n".join(rules) + "\n</style>"
@@ -1506,7 +1555,7 @@ def _render_game_header(engine: GameEngine) -> None:
 
     st.markdown(
         '<div class="qttt-header-banner">'
-        "<div>"
+        '<div class="qttt-header-text">'
         '<div class="qttt-header-title">Quantum Tic-Tac-Toe</div>'
         '<div class="qttt-header-sub">Two players | 3×3 board | Qiskit StatevectorSampler &amp; NetworkX cycles</div>'
         "</div>"
@@ -1565,10 +1614,38 @@ def _render_player_summary_cards(engine: GameEngine) -> None:
             )
 
 
+def _render_board_legend() -> None:
+    """Render a compact visual legend below the board explaining connection styles."""
+    st.markdown(
+        '<div class="qttt-board-legend" aria-label="Board connection legend">'
+        '<span class="qttt-legend-item">'
+        '<span class="qttt-swatch qttt-swatch-active"></span>'
+        "Active Entanglement (superposition)"
+        "</span>"
+        '<span class="qttt-legend-item">'
+        '<span class="qttt-swatch qttt-swatch-resolved"></span>'
+        "Collapsed Move (measurement + classical BFS)"
+        "</span>"
+        '<span class="qttt-legend-item">'
+        '<span class="qttt-swatch qttt-swatch-win"></span>'
+        "Winning Line"
+        "</span>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def _render_board_column(engine: GameEngine) -> None:
     """Render the fixed-position 3x3 interactive board and player badges in the left column."""
     selected_cells: list[int] = list(st.session_state["selected_cells"])
     board_info = build_board_representation(engine.state, selected_cells=selected_cells)
+    connections = build_board_connections(engine.state)
+    svg_markup = build_board_svg_markup(
+        board_info,
+        connections,
+        selected_cells=selected_cells,
+    )
+    st.markdown(_build_board_overlay_css(encode_svg_data_uri(svg_markup)), unsafe_allow_html=True)
     st.markdown(_build_tile_state_css(board_info, selected_cells), unsafe_allow_html=True)
 
     with st.container(**_BOARD_CONTAINER_KWARGS):
@@ -1599,6 +1676,7 @@ def _render_board_column(engine: GameEngine) -> None:
                         **_BUTTON_STRETCH_KWARGS,
                     )
 
+    _render_board_legend()
     _render_player_summary_cards(engine)
 
 

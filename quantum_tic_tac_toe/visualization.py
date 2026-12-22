@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import html
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -95,6 +98,11 @@ def _apply_warm_plotly_theme(
     return fig
 
 
+CONNECTION_ACTIVE_ENTANGLEMENT: str = "active_entanglement"
+CONNECTION_RESOLVED_COLLAPSED: str = "resolved_collapsed"
+CONNECTION_WINNING: str = "winning_line"
+
+
 @dataclass(frozen=True)
 class CellDisplayInfo:
     """Presentation-ready summary of a single 3x3 board cell."""
@@ -109,6 +117,20 @@ class CellDisplayInfo:
     is_selected: bool
     owner: Player | None
     in_winning_line: bool
+
+
+@dataclass(frozen=True)
+class BoardConnection:
+    """Visual connection between board cells derived strictly from GameState."""
+
+    kind: str  # "active_entanglement" | "resolved_collapsed" | "winning_line"
+    cells: tuple[int, ...]
+    move_ids: tuple[int, ...]
+    player: Player | None
+    resolution_source: str  # "active_superposition" | "quantum_measurement" | "classical_bfs_cascade" | "winning_line"
+    collapsed_cell: int | None = None
+    curve_offset: float = 0.0
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -216,6 +238,295 @@ def build_board_representation(
                 )
             )
     return board_info
+
+
+def resolve_tile_palette(
+    cell_info: CellDisplayInfo,
+    selected_cells: Sequence[int] = (),
+) -> dict[str, str]:
+    """Return consistent warm tile styling tokens shared by CSS and board SVG layers."""
+    if cell_info.in_winning_line:
+        return {
+            "bg": "#CFE3D4",
+            "fg": "#234633",
+            "mark_color": "#234633",
+            "box_shadow": "inset 0 0 0 3px #315B43",
+        }
+    if cell_info.is_collapsed:
+        if cell_info.owner is Player.X:
+            return {
+                "bg": "#EAF2EC",
+                "fg": "#315B43",
+                "mark_color": "#315B43",
+                "box_shadow": "inset 0 0 0 1px rgba(49, 91, 67, 0.30)",
+            }
+        return {
+            "bg": "#F8EBE5",
+            "fg": "#B9684F",
+            "mark_color": "#B9684F",
+            "box_shadow": "inset 0 0 0 1px rgba(185, 104, 79, 0.32)",
+        }
+    if cell_info.is_selected:
+        order = (
+            list(selected_cells).index(cell_info.index) + 1
+            if cell_info.index in selected_cells
+            else 1
+        )
+        if order == 1:
+            return {
+                "bg": "#E4F2E8",
+                "fg": "#244231",
+                "mark_color": "#4A3A70",
+                "box_shadow": "inset 0 0 0 3px #315B43",
+            }
+        return {
+            "bg": "#D2E8DA",
+            "fg": "#1E3A2A",
+            "mark_color": "#4A3A70",
+            "box_shadow": "inset 0 0 0 3px #1F4531, inset 0 0 0 6px #D6C1A2",
+        }
+    if cell_info.status == "spooky":
+        return {
+            "bg": "#EDE8F6",
+            "fg": "#5E4B8B",
+            "mark_color": "#5E4B8B",
+            "box_shadow": "inset 0 0 0 1.5px #B7A6D8",
+        }
+    return {
+        "bg": "#FFF9EF",
+        "fg": "#493C30",
+        "mark_color": "#493C30",
+        "box_shadow": "",
+    }
+
+
+def _svg_cell_center(cell_idx: int) -> tuple[float, float]:
+    """Return the exact cell center in 300x300 SVG coordinates."""
+    return (float((cell_idx % 3) * 100 + 50), float((cell_idx // 3) * 100 + 50))
+
+
+def _inward_curve_sign(cell_a: int, cell_b: int) -> float:
+    """Steer curves away from outer board edges toward the 3x3 center when possible."""
+    x1, y1 = _svg_cell_center(cell_a)
+    x2, y2 = _svg_cell_center(cell_b)
+    mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy) or 1.0
+    nx_vec, ny_vec = -dy / length, dx / length
+
+    pos_dist = math.hypot((mx + 30.0 * nx_vec) - 150.0, (my + 30.0 * ny_vec) - 150.0)
+    neg_dist = math.hypot((mx - 30.0 * nx_vec) - 150.0, (my - 30.0 * ny_vec) - 150.0)
+    return 1.0 if pos_dist <= neg_dist else -1.0
+
+
+def _board_pair_curve_offset(
+    cell_a: int,
+    cell_b: int,
+    index_in_pair: int,
+    total_in_pair: int,
+) -> float:
+    """Compute a non-overlapping curve offset in SVG units for moves sharing endpoints."""
+    crosses = _crosses_intermediate_grid_node(cell_a, cell_b)
+    inward = _inward_curve_sign(cell_a, cell_b)
+    if total_in_pair <= 1:
+        return inward * 34.0 if crosses else 0.0
+
+    offset = 28.0 * (index_in_pair - (total_in_pair - 1) / 2.0)
+    if crosses and abs(offset) < 12.0:
+        return inward * 32.0
+    return offset
+
+
+def build_board_connections(state: GameState) -> list[BoardConnection]:
+    """Derive active, collapsed, and winning board connections strictly from GameState."""
+    if not isinstance(state, GameState):
+        raise ValueError(f"Expected GameState instance, got {type(state).__name__}.")
+
+    measured_move_ids: set[int] = {
+        event.quantum_measurement.trigger_move_id for event in state.collapse_history
+    }
+    cascade_move_ids: set[int] = set()
+    for event in state.collapse_history:
+        cascade_move_ids.update(event.cascade_resolution.cascade_assignments.keys())
+
+    # Group all two-cell quantum moves by unordered endpoints so parallel moves and
+    # collinear jumps keep stable, distinct arcs before and after collapse.
+    quantum_moves = [
+        m for m in state.moves if not m.is_classical_forced and m.cell_a != m.cell_b
+    ]
+    pair_groups: dict[tuple[int, int], list[QuantumMove]] = {}
+    for move in quantum_moves:
+        pair = (min(move.cell_a, move.cell_b), max(move.cell_a, move.cell_b))
+        pair_groups.setdefault(pair, []).append(move)
+
+    resolved_conns: list[BoardConnection] = []
+    active_conns: list[BoardConnection] = []
+
+    for pair, group_moves in pair_groups.items():
+        u, v = pair
+        total = len(group_moves)
+        for idx, move in enumerate(group_moves):
+            offset = _board_pair_curve_offset(u, v, idx, total)
+            mark_label = format_move_subscript(move.player, move.move_id)
+            if move.move_id in state.active_move_ids and move.collapsed_cell is None:
+                active_conns.append(
+                    BoardConnection(
+                        kind=CONNECTION_ACTIVE_ENTANGLEMENT,
+                        cells=(move.cell_a, move.cell_b),
+                        move_ids=(move.move_id,),
+                        player=move.player,
+                        resolution_source="active_superposition",
+                        collapsed_cell=None,
+                        curve_offset=offset,
+                        label=f"{mark_label}: {move.cell_a}↔{move.cell_b} (Active)",
+                    )
+                )
+            elif move.collapsed_cell is not None and move.move_id not in state.active_move_ids:
+                if move.move_id in measured_move_ids:
+                    res_source = "quantum_measurement"
+                elif move.move_id in cascade_move_ids:
+                    res_source = "classical_bfs_cascade"
+                else:
+                    res_source = "collapsed"
+                resolved_conns.append(
+                    BoardConnection(
+                        kind=CONNECTION_RESOLVED_COLLAPSED,
+                        cells=(move.cell_a, move.cell_b),
+                        move_ids=(move.move_id,),
+                        player=move.player,
+                        resolution_source=res_source,
+                        collapsed_cell=move.collapsed_cell,
+                        curve_offset=offset,
+                        label=f"{mark_label}: {move.cell_a}↔{move.cell_b} → #{move.collapsed_cell}",
+                    )
+                )
+
+    winning_conns: list[BoardConnection] = []
+    winner_player = (
+        Player.X
+        if state.win_result.status is GameStatus.X_WIN
+        else (Player.O if state.win_result.status is GameStatus.O_WIN else None)
+    )
+    if winner_player is not None:
+        for line in state.win_result.winning_lines.get(winner_player, ()):
+            line_move_ids = tuple(
+                state.cells[idx].collapsed_mark.move_id
+                for idx in line
+                if state.cells[idx].collapsed_mark is not None
+            )
+            winning_conns.append(
+                BoardConnection(
+                    kind=CONNECTION_WINNING,
+                    cells=tuple(line),
+                    move_ids=line_move_ids,
+                    player=winner_player,
+                    resolution_source="winning_line",
+                    collapsed_cell=None,
+                    curve_offset=0.0,
+                    label=f"Player {winner_player.value} Win {tuple(line)}",
+                )
+            )
+
+    # Order from lowest visual priority to highest so winning lines render cleanly on top.
+    resolved_conns.sort(key=lambda c: c.move_ids)
+    active_conns.sort(key=lambda c: c.move_ids)
+    return [*resolved_conns, *active_conns, *winning_conns]
+
+
+def _svg_segment_geometry(cell_a: int, cell_b: int, curve_offset: float) -> str:
+    """Return SVG path `d` attribute connecting centers of cell_a and cell_b."""
+    x1, y1 = _svg_cell_center(cell_a)
+    x2, y2 = _svg_cell_center(cell_b)
+    if abs(curve_offset) < 1e-6:
+        return f"M {x1:.1f} {y1:.1f} L {x2:.1f} {y2:.1f}"
+
+    mx, my = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+    dx, dy = x2 - x1, y2 - y1
+    length = math.hypot(dx, dy) or 1.0
+    cx = max(16.0, min(284.0, mx + curve_offset * (-dy / length)))
+    cy = max(16.0, min(284.0, my + curve_offset * (dx / length)))
+    return f"M {x1:.1f} {y1:.1f} Q {cx:.1f} {cy:.1f} {x2:.1f} {y2:.1f}"
+
+
+def build_board_svg_markup(
+    board_info: Sequence[CellDisplayInfo],
+    connections: Sequence[BoardConnection],
+    selected_cells: Sequence[int] = (),
+) -> str:
+    """Build a 300x300 SVG backing layer with tile fills and game-state connections."""
+    if len(board_info) != NUM_CELLS:
+        raise ValueError(f"Expected {NUM_CELLS} CellDisplayInfo entries, got {len(board_info)}.")
+
+    tile_rects: list[str] = []
+    for cell_info in board_info:
+        row, col = divmod(cell_info.index, 3)
+        palette = resolve_tile_palette(cell_info, selected_cells)
+        tile_rects.append(
+            f'<rect x="{col * 100}" y="{row * 100}" width="100" height="100" '
+            f'fill="{palette["bg"]}" />'
+        )
+
+    resolved_elems: list[str] = []
+    active_elems: list[str] = []
+    winning_elems: list[str] = []
+
+    for conn in connections:
+        moves_attr = html.escape(",".join(str(mid) for mid in conn.move_ids))
+        source_attr = html.escape(conn.resolution_source)
+        if conn.kind == CONNECTION_ACTIVE_ENTANGLEMENT and len(conn.cells) == 2:
+            d_attr = _svg_segment_geometry(conn.cells[0], conn.cells[1], conn.curve_offset)
+            x1, y1 = _svg_cell_center(conn.cells[0])
+            x2, y2 = _svg_cell_center(conn.cells[1])
+            active_elems.append(
+                f'<path d="{d_attr}" fill="none" stroke="#7E97AD" stroke-width="2.6" '
+                'stroke-dasharray="7 5" stroke-linecap="round" stroke-opacity="0.62" '
+                f'data-kind="active_entanglement" data-move-ids="{moves_attr}" '
+                f'data-source="{source_attr}" />'
+                f'<circle cx="{x1:.1f}" cy="{y1:.1f}" r="4.0" fill="#7E97AD" fill-opacity="0.52" />'
+                f'<circle cx="{x2:.1f}" cy="{y2:.1f}" r="4.0" fill="#7E97AD" fill-opacity="0.52" />'
+            )
+        elif conn.kind == CONNECTION_RESOLVED_COLLAPSED and len(conn.cells) == 2:
+            d_attr = _svg_segment_geometry(conn.cells[0], conn.cells[1], conn.curve_offset)
+            x1, y1 = _svg_cell_center(conn.cells[0])
+            x2, y2 = _svg_cell_center(conn.cells[1])
+            resolved_elems.append(
+                f'<path d="{d_attr}" fill="none" stroke="#493C30" stroke-width="2.4" '
+                'stroke-linecap="round" stroke-opacity="0.46" '
+                f'data-kind="resolved_collapsed" data-move-ids="{moves_attr}" '
+                f'data-source="{source_attr}" />'
+                f'<circle cx="{x1:.1f}" cy="{y1:.1f}" r="3.4" fill="#493C30" fill-opacity="0.42" />'
+                f'<circle cx="{x2:.1f}" cy="{y2:.1f}" r="3.4" fill="#493C30" fill-opacity="0.42" />'
+            )
+        elif conn.kind == CONNECTION_WINNING and len(conn.cells) == 3:
+            x1, y1 = _svg_cell_center(conn.cells[0])
+            xm, ym = _svg_cell_center(conn.cells[1])
+            x2, y2 = _svg_cell_center(conn.cells[2])
+            winning_elems.append(
+                f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+                'stroke="#E4EFE7" stroke-width="11.0" stroke-linecap="round" stroke-opacity="0.65" />'
+                f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+                'stroke="#315B43" stroke-width="5.6" stroke-linecap="round" stroke-opacity="0.90" '
+                f'data-kind="winning_line" data-move-ids="{moves_attr}" '
+                f'data-source="{source_attr}" />'
+                f'<circle cx="{x1:.1f}" cy="{y1:.1f}" r="6.2" fill="#315B43" fill-opacity="0.88" />'
+                f'<circle cx="{xm:.1f}" cy="{ym:.1f}" r="6.2" fill="#315B43" fill-opacity="0.88" />'
+                f'<circle cx="{x2:.1f}" cy="{y2:.1f}" r="6.2" fill="#315B43" fill-opacity="0.88" />'
+            )
+
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" preserveAspectRatio="none">'
+        f'<g id="qttt-tile-backdrops">{"".join(tile_rects)}</g>'
+        f'<g id="qttt-resolved-connections">{"".join(resolved_elems)}</g>'
+        f'<g id="qttt-active-connections">{"".join(active_elems)}</g>'
+        f'<g id="qttt-winning-connections">{"".join(winning_elems)}</g>'
+        "</svg>"
+    )
+
+
+def encode_svg_data_uri(svg_markup: str) -> str:
+    """Encode an SVG string as a base64 data URI safe for CSS background-image."""
+    encoded = base64.b64encode(svg_markup.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
 
 
 def build_move_graph_figure(

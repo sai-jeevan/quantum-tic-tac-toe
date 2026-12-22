@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
+
 import matplotlib.figure
 import matplotlib.pyplot as plt
 import networkx as nx
@@ -29,8 +31,13 @@ from quantum_tic_tac_toe.quantum_analytics import (
     run_sampling_experiment,
 )
 from quantum_tic_tac_toe.visualization import (
+    CONNECTION_ACTIVE_ENTANGLEMENT,
+    CONNECTION_RESOLVED_COLLAPSED,
+    CONNECTION_WINNING,
     build_before_after_trigger_chart,
+    build_board_connections,
     build_board_representation,
+    build_board_svg_markup,
     build_cell_occupancy_chart,
     build_circuit_figure,
     build_circuit_register_summary,
@@ -40,6 +47,7 @@ from quantum_tic_tac_toe.visualization import (
     build_move_assignment_chart,
     build_move_graph_figure,
     build_state_probability_chart,
+    encode_svg_data_uri,
     format_collapse_event,
     format_collapse_history,
 )
@@ -312,3 +320,164 @@ def test_phase3_probability_and_experiment_charts_and_error_handling() -> None:
         build_experiment_comparison_chart("bad")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         build_circuit_register_summary("bad")  # type: ignore[arg-type]
+
+
+def test_board_connections_active_entanglement_and_overlapping_curves() -> None:
+    engine = GameEngine(sampler_seed=7, verify_quantum_backend=False)
+    assert build_board_connections(engine.state) == []
+
+    # Diagonal move (0, 4) and collinear perimeter jump (0, 2)
+    engine.play_quantum_move(0, 4)
+    conns_one = build_board_connections(engine.state)
+    assert len(conns_one) == 1
+    assert conns_one[0].kind == CONNECTION_ACTIVE_ENTANGLEMENT
+    assert conns_one[0].cells == (0, 4)
+    assert conns_one[0].move_ids == (1,)
+    assert conns_one[0].resolution_source == "active_superposition"
+    assert conns_one[0].curve_offset == pytest.approx(0.0)
+
+    engine.play_quantum_move(0, 2)
+    conns_two = build_board_connections(engine.state)
+    assert len(conns_two) == 2
+    assert all(c.kind == CONNECTION_ACTIVE_ENTANGLEMENT for c in conns_two)
+    jump_conn = next(c for c in conns_two if c.cells == (0, 2))
+    assert abs(jump_conn.curve_offset) > 0.0  # steers clear of intermediate cell #1
+
+    board_info = build_board_representation(engine.state)
+    svg = build_board_svg_markup(board_info, conns_two)
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert 'stroke="#7E97AD"' in svg
+    assert 'stroke-dasharray="7 5"' in svg
+    assert 'stroke-opacity="0.62"' in svg
+    assert 'data-kind="resolved_collapsed"' not in svg
+    assert 'data-kind="winning_line"' not in svg
+    assert encode_svg_data_uri(svg).startswith("data:image/svg+xml;base64,")
+
+
+def test_board_connections_measurement_bfs_cascade_and_partial_collapse() -> None:
+    engine = GameEngine(sampler_seed=19, verify_quantum_backend=False)
+    # Component A: (0, 1) -> (1, 2) -> (2, 0) forms 3-cycle
+    # Component B: (6, 8) remains unrelated active superposition
+    engine.play_quantum_move(0, 1)  # Move #1 (X) -> cascade
+    engine.play_quantum_move(6, 8)  # Move #2 (O) -> unrelated active
+    engine.play_quantum_move(1, 2)  # Move #3 (X) -> cascade
+    snap4 = engine.play_quantum_move(2, 0)  # Move #4 (O) -> trigger quantum measurement
+    assert snap4.collapse_event is not None
+
+    conns = build_board_connections(engine.state)
+    assert len(conns) == 4
+    by_move = {c.move_ids[0]: c for c in conns}
+
+    assert by_move[2].kind == CONNECTION_ACTIVE_ENTANGLEMENT
+    assert by_move[2].resolution_source == "active_superposition"
+
+    assert by_move[4].kind == CONNECTION_RESOLVED_COLLAPSED
+    assert by_move[4].resolution_source == "quantum_measurement"
+    assert by_move[4].collapsed_cell in (2, 0)
+
+    for cascade_id in (1, 3):
+        assert by_move[cascade_id].kind == CONNECTION_RESOLVED_COLLAPSED
+        assert by_move[cascade_id].resolution_source == "classical_bfs_cascade"
+        assert by_move[cascade_id].collapsed_cell is not None
+
+    board_info = build_board_representation(engine.state)
+    svg = build_board_svg_markup(board_info, conns)
+    ET.fromstring(svg)
+    assert 'stroke="#493C30"' in svg
+    assert 'data-kind="resolved_collapsed"' in svg
+    assert 'data-kind="active_entanglement"' in svg
+    assert 'data-source="quantum_measurement"' in svg
+    assert 'data-source="classical_bfs_cascade"' in svg
+
+
+def test_board_connections_winning_lines_priority_draw_and_restart() -> None:
+    # Check row (0, 1, 2), column (1, 4, 7), and diagonal (2, 4, 6) winning connections
+    for line in ((0, 1, 2), (1, 4, 7), (2, 4, 6)):
+        state = GameState()
+        for offset, cell_idx in enumerate(line):
+            move_id = offset + 1
+            state.cells[cell_idx].collapse(CollapsedMark(move_id=move_id, player=Player.X))
+        state.moves = [
+            QuantumMove(
+                move_id=1,
+                ancilla_index=0,
+                player=Player.X,
+                cell_a=line[0],
+                cell_b=line[1],
+                collapsed_cell=line[0],
+            )
+        ]
+        state.win_result = WinResult(
+            status=GameStatus.X_WIN,
+            winning_lines={Player.X: (line,)},
+            scores={Player.X: 1.0, Player.O: 0.0},
+        )
+        conns = build_board_connections(state)
+        assert conns[-1].kind == CONNECTION_WINNING
+        assert conns[-1].cells == line
+
+        svg = build_board_svg_markup(build_board_representation(state), conns)
+        root = ET.fromstring(svg)
+        groups = [elem.attrib.get("id") for elem in root]
+        assert groups[-1] == "qttt-winning-connections"
+        assert 'stroke="#315B43"' in svg
+
+    # Simultaneous win must highlight only the tie-breaker winner's line
+    sim_state = GameState()
+    for idx, mid in ((0, 1), (1, 3), (2, 5)):
+        sim_state.cells[idx].collapse(CollapsedMark(move_id=mid, player=Player.X))
+    for idx, mid in ((3, 2), (4, 4), (5, 6)):
+        sim_state.cells[idx].collapse(CollapsedMark(move_id=mid, player=Player.O))
+    sim_state.win_result = WinResult(
+        status=GameStatus.X_WIN,
+        winning_lines={Player.X: ((0, 1, 2),), Player.O: ((3, 4, 5),)},
+        scores={Player.X: 1.0, Player.O: 0.5},
+    )
+    sim_conns = build_board_connections(sim_state)
+    assert [c.cells for c in sim_conns if c.kind == CONNECTION_WINNING] == [(0, 1, 2)]
+
+    # Draw state with forced 9th classical move emits no winning line and no line for 1-cell move
+    draw_state = GameState()
+    draw_state.moves = [
+        QuantumMove(
+            move_id=1,
+            ancilla_index=0,
+            player=Player.X,
+            cell_a=0,
+            cell_b=1,
+            collapsed_cell=0,
+        ),
+        QuantumMove(
+            move_id=9,
+            ancilla_index=None,
+            player=Player.X,
+            cell_a=8,
+            cell_b=8,
+            is_classical_forced=True,
+            collapsed_cell=8,
+        ),
+    ]
+    draw_state.win_result = WinResult(
+        status=GameStatus.DRAW,
+        winning_lines={},
+        scores={Player.X: 0.5, Player.O: 0.5},
+    )
+    draw_conns = build_board_connections(draw_state)
+    assert [c for c in draw_conns if c.kind == CONNECTION_WINNING] == []
+    assert [c for c in draw_conns if 9 in c.move_ids] == []
+    assert len(draw_conns) == 1
+    assert draw_conns[0].kind == CONNECTION_RESOLVED_COLLAPSED
+
+    # Engine restart clears all connections completely
+    engine = GameEngine(sampler_seed=11, verify_quantum_backend=False)
+    engine.play_quantum_move(0, 4)
+    assert len(build_board_connections(engine.state)) == 1
+    engine.restart()
+    assert build_board_connections(engine.state) == []
+
+    # Invalid inputs raise clear errors
+    with pytest.raises(ValueError):
+        build_board_connections("invalid")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        build_board_svg_markup([], [])
