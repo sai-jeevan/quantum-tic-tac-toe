@@ -71,8 +71,18 @@ def test_welcome_screen_renders_on_launch_and_enter_game_opens_board() -> None:
     assert any("Quantum Tic-Tac-Toe" in t.value for t in at.title)
 
     welcome_md = _all_markdown_text(at)
+    assert "One board. Two players. Infinite possibilities." in welcome_md
     assert "Two players | 3×3 board | Quantum moves" in welcome_md
     assert "qttt-preview-grid" in welcome_md
+    assert "Quantum Concepts on the Table" in welcome_md
+    assert "Superposition" in welcome_md
+    assert "Entanglement" in welcome_md
+    assert "Measurement and Collapse" in welcome_md
+    assert "How to Play" in welcome_md
+    assert "Select two uncollapsed cells" in welcome_md
+    assert "Submit your quantum move" in welcome_md
+    assert "Discover how measurement and collapse resolve the board" in welcome_md
+    assert len(at.columns) == 8  # 2 hero columns + 3 concept columns + 3 how-to-play columns
     assert any(
         "#F5EBDD" in md.value
         and "#FFF9EF" in md.value
@@ -80,6 +90,9 @@ def test_welcome_screen_renders_on_launch_and_enter_game_opens_board() -> None:
         and "#315B43" in md.value
         and "#B9684F" in md.value
         and "#493C30" in md.value
+        and "qtttGentleRise" in md.value
+        and "prefers-reduced-motion: reduce" in md.value
+        and "@media (max-width: 768px)" in md.value
         for md in at.markdown
     )
 
@@ -289,6 +302,10 @@ def test_navigation_cards_welcome_return_and_experiment_preserve_game_state() ->
     _find_button(at, "sidebar_welcome_btn", sidebar=True).click().run()
     _assert_no_app_exceptions(at)
     assert at.session_state["screen"] == "welcome"
+    assert any(
+        "Match in progress" in cap.value and f"Turn {expected_history_len} played" in cap.value
+        for cap in at.caption
+    )
     assert len(at.session_state["engine"].state.history) == expected_history_len
 
     _find_button(at, "enter_game_btn").click().run()

@@ -108,61 +108,125 @@ section[data-testid="stSidebar"] h3 {
     color: #493C30 !important;
 }
 
-/* Welcome Screen Card & Decorative 3x3 Preview */
-.qttt-welcome-card {
+/* Welcome Screen Hero, Concept Cards, How-To-Play & Decorative 3x3 Preview */
+@keyframes qtttGentleRise {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.qttt-hero-animate {
+    animation: qtttGentleRise 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.qttt-stagger-1 {
+    animation: qtttGentleRise 0.52s 0.06s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.qttt-stagger-2 {
+    animation: qtttGentleRise 0.52s 0.12s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.qttt-stagger-3 {
+    animation: qtttGentleRise 0.52s 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.qttt-hero-panel {
     background-color: #FFF9EF;
-    border: 2px solid #D6C1A2;
+    border: 1.5px solid #D6C1A2;
     border-radius: 22px;
     padding: 28px 30px;
-    margin: 0.75rem 0 1.25rem 0;
-    box-shadow: 0 12px 28px rgba(73, 60, 48, 0.08);
-    text-align: center;
+    margin-bottom: 1rem;
+    box-shadow: 0 10px 26px rgba(73, 60, 48, 0.07);
 }
 
 .qttt-welcome-tag {
     display: inline-block;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.09em;
     text-transform: uppercase;
     color: #315B43;
     background-color: #E4EFE7;
     border: 1px solid #B8D2BF;
     border-radius: 999px;
     padding: 5px 14px;
-    margin-bottom: 12px;
+    margin-bottom: 14px;
+}
+
+.qttt-hero-headline {
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif !important;
+    font-size: clamp(1.75rem, 3.1vw, 2.35rem);
+    font-weight: 700;
+    line-height: 1.16;
+    color: #493C30;
+    margin: 0 0 14px 0;
 }
 
 .qttt-welcome-subtitle {
-    color: #8B7863;
+    color: #6E5E4E;
     font-size: 1.02rem;
-    line-height: 1.55;
-    max-width: 560px;
-    margin: 8px auto 18px auto;
+    line-height: 1.62;
+    margin: 0 0 18px 0;
 }
 
 .qttt-welcome-meta {
     display: inline-block;
-    font-size: 0.90rem;
+    font-size: 0.88rem;
     font-weight: 600;
-    color: #493C30;
+    color: #8B7863;
     background-color: #F5EBDD;
     border: 1px solid #D6C1A2;
-    border-radius: 12px;
-    padding: 8px 18px;
-    margin-bottom: 22px;
+    border-radius: 10px;
+    padding: 7px 14px;
+    margin-top: 10px;
+}
+
+.qttt-preview-showcase {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 22px;
+    padding: 22px 22px 18px 22px;
+    box-shadow: 0 12px 28px rgba(73, 60, 48, 0.08);
+    text-align: center;
+}
+
+.qttt-preview-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #8B7863;
+    margin-bottom: 12px;
+    padding: 0 4px;
+}
+
+.qttt-preview-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #5E4B8B;
+    background-color: #EDE8F6;
+    border: 1px solid #C8BBE2;
+    border-radius: 999px;
+    padding: 3px 10px;
 }
 
 .qttt-preview-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    width: min(100%, 306px);
-    margin: 0 auto 8px auto;
+    width: min(100%, 312px);
+    margin: 0 auto 12px auto;
     border: 2px solid #D6C1A2;
     border-radius: 14px;
     overflow: hidden;
     background-color: #D6C1A2;
-    box-shadow: 0 8px 20px rgba(73, 60, 48, 0.08);
+    box-shadow: 0 8px 20px rgba(73, 60, 48, 0.07);
 }
 
 .qttt-preview-cell {
@@ -170,10 +234,18 @@ section[data-testid="stSidebar"] h3 {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: space-between;
     background-color: #FFF9EF;
     border: 1px solid #D6C1A2;
-    padding: 6px;
+    padding: 7px 5px;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+    cursor: default;
+}
+
+.qttt-preview-cell:hover {
+    transform: translateY(-2px);
+    box-shadow: inset 0 0 0 1.5px #B9684F;
+    background-color: #F7ECDC;
 }
 
 .qttt-preview-cell.x-cell {
@@ -186,24 +258,183 @@ section[data-testid="stSidebar"] h3 {
 
 .qttt-preview-cell.q-cell {
     background-color: #EDE8F6;
+    box-shadow: inset 0 0 0 1px rgba(183, 166, 216, 0.7);
 }
 
 .qttt-preview-num {
-    font-size: 0.68rem;
+    font-size: 0.66rem;
     font-weight: 700;
     color: #8B7863;
-    margin-bottom: 2px;
+    align-self: flex-start;
 }
 
 .qttt-preview-mark {
-    font-size: 1.45rem;
+    font-size: 1.50rem;
     font-weight: 800;
-    line-height: 1.1;
+    line-height: 1.05;
 }
 
 .qttt-preview-mark.x { color: #315B43; }
 .qttt-preview-mark.o { color: #B9684F; }
-.qttt-preview-mark.q { color: #5E4B8B; font-size: 0.92rem; }
+.qttt-preview-mark.q { color: #5E4B8B; font-size: 0.90rem; }
+.qttt-preview-mark.empty { color: #C2AF95; font-size: 1.05rem; }
+
+.qttt-preview-sub {
+    font-size: 0.64rem;
+    font-weight: 600;
+    color: #8B7863;
+}
+
+.qttt-preview-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #8B7863;
+}
+
+.qttt-section-heading {
+    font-family: 'Fraunces', Georgia, serif !important;
+    font-size: 1.32rem;
+    font-weight: 700;
+    color: #493C30;
+    margin: 1.25rem 0 0.75rem 0;
+}
+
+.qttt-concept-card {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 18px;
+    padding: 20px 20px 18px 20px;
+    height: 100%;
+    box-shadow: 0 6px 18px rgba(73, 60, 48, 0.05);
+    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.qttt-concept-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 12px 24px rgba(73, 60, 48, 0.09);
+    border-color: #B9684F;
+}
+
+.qttt-concept-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    margin-bottom: 12px;
+    border: 1.5px solid #D6C1A2;
+}
+
+.qttt-concept-icon.sup {
+    background-color: #EDE8F6;
+    border-color: #C8BBE2;
+    color: #5E4B8B;
+}
+
+.qttt-concept-icon.ent {
+    background-color: #EAF2EC;
+    border-color: #B8D2BF;
+    color: #315B43;
+}
+
+.qttt-concept-icon.col {
+    background-color: #F8EBE5;
+    border-color: #E2BEB0;
+    color: #B9684F;
+}
+
+.qttt-concept-title {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 1.08rem;
+    font-weight: 700;
+    color: #493C30;
+    margin: 0 0 8px 0;
+}
+
+.qttt-concept-body {
+    font-size: 0.90rem;
+    line-height: 1.55;
+    color: #6E5E4E;
+    margin: 0;
+}
+
+.qttt-step-card {
+    background-color: #FFF9EF;
+    border: 1.5px solid #D6C1A2;
+    border-radius: 16px;
+    padding: 18px 18px;
+    height: 100%;
+    box-shadow: 0 5px 14px rgba(73, 60, 48, 0.04);
+    transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.qttt-step-card:hover {
+    transform: translateY(-2px);
+    border-color: #315B43;
+    box-shadow: 0 10px 20px rgba(73, 60, 48, 0.08);
+}
+
+.qttt-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background-color: #315B43;
+    color: #FFF9EF;
+    font-weight: 700;
+    font-size: 0.88rem;
+    margin-bottom: 10px;
+}
+
+.qttt-step-title {
+    font-family: 'Fraunces', Georgia, serif;
+    font-size: 1.0rem;
+    font-weight: 700;
+    color: #493C30;
+    margin: 0 0 6px 0;
+}
+
+.qttt-step-desc {
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: #8B7863;
+    margin: 0;
+}
+
+@media (max-width: 768px) {
+    .qttt-hero-panel,
+    .qttt-preview-showcase {
+        padding: 20px 16px;
+    }
+    .qttt-preview-grid {
+        width: min(100%, 270px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .qttt-hero-animate,
+    .qttt-stagger-1,
+    .qttt-stagger-2,
+    .qttt-stagger-3 {
+        animation: none !important;
+        transform: none !important;
+    }
+    .qttt-preview-cell,
+    .qttt-concept-card,
+    .qttt-step-card,
+    .st-key-enter_game_btn button {
+        transition: none !important;
+        transform: none !important;
+    }
+}
 
 /* Cozy Warm Header & Metric Cards */
 .qttt-header-banner {
@@ -405,6 +636,17 @@ div.stButton > button {
     background-color: #274A36 !important;
     box-shadow: 0 6px 16px rgba(49, 91, 67, 0.25) !important;
     transform: translateY(-1px);
+}
+
+.st-key-enter_game_btn button:active:not(:disabled) {
+    background-color: #1F3D2C !important;
+    box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(49, 91, 67, 0.18) !important;
+    transform: translateY(1px);
+}
+
+.st-key-enter_game_btn button:focus-visible {
+    outline: 3px solid #B9684F !important;
+    outline-offset: 3px !important;
 }
 
 .st-key-submit_quantum_btn button:disabled {
@@ -1103,56 +1345,144 @@ def _render_sidebar(engine: GameEngine) -> None:
 
 
 def _render_welcome_screen(engine: GameEngine) -> None:
-    """Render the dedicated warm cozy welcome/landing screen."""
+    """Render the cozy board-game welcome landing page with hero, preview, concepts, and rules."""
+    st.title("Quantum Tic-Tac-Toe")
+
     preview_cells = [
-        ("0", "X", "x-cell", "x"),
-        ("1", "X₁, O₂", "q-cell", "q"),
-        ("2", "", "", ""),
-        ("3", "", "", ""),
-        ("4", "O", "o-cell", "o"),
-        ("5", "O₂, X₃", "q-cell", "q"),
-        ("6", "", "", ""),
-        ("7", "X₁", "q-cell", "q"),
-        ("8", "X", "x-cell", "x"),
+        ("0", "X", "x-cell", "x", "Collapsed X₁"),
+        ("1", "X₂ · O₄", "q-cell", "q", "Superposition"),
+        ("2", "·", "", "empty", "Open"),
+        ("3", "·", "", "empty", "Open"),
+        ("4", "O", "o-cell", "o", "Collapsed O₂"),
+        ("5", "O₄ · X₅", "q-cell", "q", "Superposition"),
+        ("6", "·", "", "empty", "Open"),
+        ("7", "X₂", "q-cell", "q", "Linked ↔ #1"),
+        ("8", "X", "x-cell", "x", "Collapsed X₃"),
     ]
     preview_html = "".join(
         f'<div class="qttt-preview-cell {cls}">'
         f'<span class="qttt-preview-num">#{idx}</span>'
-        f'<span class="qttt-preview-mark {mcls}">{html.escape(mark) if mark else "·"}</span>'
+        f'<span class="qttt-preview-mark {mcls}">{html.escape(mark)}</span>'
+        f'<span class="qttt-preview-sub">{html.escape(sub)}</span>'
         "</div>"
-        for idx, mark, cls, mcls in preview_cells
+        for idx, mark, cls, mcls, sub in preview_cells
     )
 
-    _, center_col, _ = st.columns([0.55, 2.2, 0.55])
-    with center_col:
-        st.title("Quantum Tic-Tac-Toe")
+    hero_left, hero_right = st.columns([1.12, 1.0], gap="large")
+    with hero_left:
         st.markdown(
-            '<div class="qttt-welcome-card">'
-            '<div class="qttt-welcome-tag">Cozy Tabletop Quantum Strategy</div>'
+            '<div class="qttt-hero-panel qttt-hero-animate">'
+            '<div class="qttt-welcome-tag">Cozy Tabletop Quantum Strategy • Qiskit 2.x</div>'
+            '<h2 class="qttt-hero-headline">One board. Two players. Infinite possibilities.</h2>'
             '<p class="qttt-welcome-subtitle">'
-            "Play two-cell quantum superpositions across a classic 3×3 wooden-style grid. "
-            "Watch cycles form in the move graph and collapse through real Qiskit StatevectorSampler measurements."
+            "A warm tabletop twist on classic Tic-Tac-Toe. Instead of claiming one square at a time, "
+            "each quantum move spans two cells in superposition until cyclic entanglements collapse onto the board."
             "</p>"
-            '<div class="qttt-welcome-meta">Two players | 3×3 board | Quantum moves</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        st.button(
+            "Enter Game",
+            key="enter_game_btn",
+            type="primary",
+            on_click=_enter_game_callback,
+            **_BUTTON_STRETCH_KWARGS,
+        )
+        if engine.state.history:
+            st.caption(
+                f"Match in progress (Turn {len(engine.state.history)} played) — "
+                "clicking Enter Game resumes your current board."
+            )
+        st.markdown(
+            '<div class="qttt-welcome-meta">Two players | 3×3 board | Quantum moves</div>',
+            unsafe_allow_html=True,
+        )
+
+    with hero_right:
+        st.markdown(
+            '<div class="qttt-preview-showcase qttt-hero-animate">'
+            '<div class="qttt-preview-header">'
+            "<span>Decorative Board Preview</span>"
+            '<span class="qttt-preview-pill">X₂ ↔ #1 &amp; #7 Linked</span>'
+            "</div>"
             f'<div class="qttt-preview-grid">{preview_html}</div>'
+            '<div class="qttt-preview-legend">'
+            '<span style="color:#315B43;">■ X (Forest Green)</span>'
+            '<span style="color:#B9684F;">■ O (Terracotta)</span>'
+            '<span style="color:#5E4B8B;">■ Quantum Superposition</span>'
+            "</div>"
             "</div>",
             unsafe_allow_html=True,
         )
 
-        _, btn_col, _ = st.columns([0.8, 1.4, 0.8])
-        with btn_col:
-            st.button(
-                "Enter Game",
-                key="enter_game_btn",
-                type="primary",
-                on_click=_enter_game_callback,
-                **_BUTTON_STRETCH_KWARGS,
+    st.markdown('<h3 class="qttt-section-heading">Quantum Concepts on the Table</h3>', unsafe_allow_html=True)
+    concept_specs = (
+        (
+            "qttt-stagger-1",
+            "sup",
+            "🌓",
+            "Superposition",
+            "Each quantum move prepares an ancilla qubit with Hadamard, X, and CNOT gates so one move exists across two uncollapsed cells at once.",
+        ),
+        (
+            "qttt-stagger-2",
+            "ent",
+            "🕸️",
+            "Entanglement",
+            "Moves that share board squares become linked inside the move-constraint graph, forming connected chains and loops of coupled choices.",
+        ),
+        (
+            "qttt-stagger-3",
+            "col",
+            "💥",
+            "Measurement and Collapse",
+            "Closing a loop triggers a real 1-shot Qiskit StatevectorSampler measurement on the loop-closing move, followed by a deterministic BFS cascade.",
+        ),
+    )
+    concept_cols = st.columns(3, gap="medium")
+    for col, (stagger_cls, icon_cls, icon_char, title_text, body_text) in zip(concept_cols, concept_specs):
+        with col:
+            st.markdown(
+                f'<div class="qttt-concept-card {stagger_cls}">'
+                f'<div class="qttt-concept-icon {icon_cls}">{icon_char}</div>'
+                f'<div class="qttt-concept-title">{html.escape(title_text)}</div>'
+                f'<p class="qttt-concept-body">{html.escape(body_text)}</p>'
+                "</div>",
+                unsafe_allow_html=True,
             )
-            if engine.state.history:
-                st.caption(
-                    f"Match in progress (Turn {len(engine.state.history)} played) — "
-                    "clicking Enter Game resumes your current board."
-                )
+
+    st.markdown('<h3 class="qttt-section-heading">How to Play</h3>', unsafe_allow_html=True)
+    step_specs = (
+        (
+            "qttt-stagger-1",
+            "1",
+            "Select two uncollapsed cells",
+            "Click any two available or active quantum cells on the 3×3 board to fill Slot 1 and Slot 2.",
+        ),
+        (
+            "qttt-stagger-2",
+            "2",
+            "Submit your quantum move",
+            "Press Submit Quantum Move to place your paired marks and update the circuit and move graph.",
+        ),
+        (
+            "qttt-stagger-3",
+            "3",
+            "Discover how measurement and collapse resolve the board",
+            "When moves form a cycle, watch quantum measurement and cascade collapse lock marks into a race for three in a row.",
+        ),
+    )
+    step_cols = st.columns(3, gap="medium")
+    for col, (stagger_cls, num_text, step_title, step_desc) in zip(step_cols, step_specs):
+        with col:
+            st.markdown(
+                f'<div class="qttt-step-card {stagger_cls}">'
+                f'<div class="qttt-step-num">{html.escape(num_text)}</div>'
+                f'<div class="qttt-step-title">{html.escape(step_title)}</div>'
+                f'<p class="qttt-step-desc">{html.escape(step_desc)}</p>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
 
 
 def _render_game_header(engine: GameEngine) -> None:
